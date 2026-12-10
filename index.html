@@ -996,7 +996,7 @@ function overlay3D(alpha) {
 }
 
 /* ===================== 手機連線（WebRTC / PeerJS）===================== */
-const Net = { peer: null, code: '', open: false, err: '', phones: new Map(), lastSt: 0, lastCheck: 0 };
+const Net = { peer: null, code: '', open: false, err: '', phones: new Map(), lastSt: 0, lastCheck: 0, local: null, ws: null, conns: new Map() };
 const PAGES_BASE = 'https://greenmail1011.github.io/car_game/';
 const qs = new URLSearchParams(location.search);
 const NET_Q = ['peerhost', 'peerport', 'peerpath', 'peersecure'].filter(k => qs.get(k)).map(k => k + '=' + encodeURIComponent(qs.get(k))).join('&');
@@ -1005,11 +1005,47 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 const genCode = () => { const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 4; i++) s += a[Math.floor(Math.random() * a.length)]; return s; };
 function phoneBySlot(i) { for (const p of Net.phones.values()) if (p.slot === i) return p; return null; }
 function controllerUrl() {
+  if (Net.local) {
+    const lh = /^(localhost|127\.|\[::1\])/.test(location.hostname);
+    const host = lh ? (Net.local.ips[0] ? Net.local.ips[0] + ':' + Net.local.port : location.host) : location.host;
+    return 'http://' + host + '/controller.html';
+  }
   const base = location.protocol === 'file:' ? PAGES_BASE : location.href.replace(/[?#].*$/, '').replace(/[^/]*$/, '');
   return base + 'controller.html?room=' + Net.code + (NET_Q ? '&' + NET_Q : '');
 }
+function wsConn(id) {
+  const h = {};
+  const c = { peer: id, open: true,
+    send(d) { if (c.open && Net.ws && Net.ws.readyState === 1) Net.ws.send(JSON.stringify({ t: 'msg', id, d })); },
+    close() { if (!c.open) return; c.open = false; if (Net.ws && Net.ws.readyState === 1) Net.ws.send(JSON.stringify({ t: 'kick', id })); },
+    on(e, fn) { (h[e] = h[e] || []).push(fn); return c; },
+    _emit(e, a) { (h[e] || []).slice().forEach(f => f(a)); } };
+  return c;
+}
+function netStartLocal() {
+  if (Net.ws) { renderNet(); return; }
+  const open = () => {
+    let ws; try { ws = new WebSocket('ws://' + location.host + '/ws?role=host'); } catch (e) { Net.err = String(e); renderNet(); return; }
+    Net.ws = ws;
+    ws.onopen = () => { Net.open = true; Net.err = ''; renderNet(); };
+    ws.onmessage = ev => {
+      let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (m.t === 'open') { const c = wsConn(m.id); Net.conns.set(m.id, c); onConn(c); }
+      else if (m.t === 'msg') { const c = Net.conns.get(m.id); if (c) c._emit('data', m.d); }
+      else if (m.t === 'close') { const c = Net.conns.get(m.id); Net.conns.delete(m.id); if (c) { c.open = false; c._emit('close'); } }
+    };
+    ws.onclose = () => {
+      Net.open = false; if (Net.ws === ws) Net.ws = null;
+      for (const c of Net.conns.values()) { c.open = false; c._emit('close'); } Net.conns.clear();
+      Net.err = '與本機伺服器中斷，重連中…'; renderNet(); setTimeout(() => { if (!Net.ws) open(); }, 1500);
+    };
+  };
+  open(); renderNet();
+}
+if (location.protocol !== 'file:') fetch('__info', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => { if (j && j.local) { Net.local = j; renderNet(); } }).catch(() => {});
 function netStart() {
   $('netPanel').classList.remove('hidden');
+  if (Net.local) { netStartLocal(); return; }
   if (Net.peer) { renderNet(); return; }
   if (typeof Peer === 'undefined') { Net.err = '缺少 peerjs.min.js'; renderNet(); return; }
   const make = () => {
@@ -1028,7 +1064,7 @@ function netStart() {
   make();
 }
 function onConn(conn) {
-  if (Net.phones.size >= MAXP) { try { conn.on('open', () => { conn.send({ t: 'full' }); setTimeout(() => conn.close(), 300); }); } catch (e) {} return; }
+  if (Net.phones.size >= MAXP) { try { const f = () => { conn.send({ t: 'full' }); setTimeout(() => conn.close(), 300); }; conn.open ? f() : conn.on('open', f); } catch (e) {} return; }
   const ph = { conn, name: '手機', slot: -1, joined: false, in: { steer: 0, gas: 0, brake: 0, drift: false, analog: true }, last: performance.now(), vibAt: 0 };
   Net.phones.set(conn.peer, ph);
   conn.on('data', d => {
@@ -1085,16 +1121,25 @@ function renderNet() {
   const b = $('netBody'); if (!b || $('netPanel').classList.contains('hidden')) return;
   let h = '';
   if (Net.err) h += '<div style="color:#ff8a8a;margin:10px">' + esc(Net.err) + '</div>';
-  else if (!Net.open) h += '<div style="color:#9fb0d8;margin:10px">連線配對伺服器中…</div>';
+  else if (!Net.open) h += '<div style="color:#9fb0d8;margin:10px">' + (Net.local ? '連線本機伺服器中…' : '連線配對伺服器中…') + '</div>';
   else {
     const url = controllerUrl(); let svg = '';
     try { const qr = qrcode(0, 'M'); qr.addData(url); qr.make(); svg = qr.createSvgTag({ cellSize: 6, margin: 3, scalable: true }); } catch (e) { svg = ''; }
     svg = svg.replace('<svg ', '<svg style="width:100%;height:100%;display:block" ');
     h += '<div style="background:#fff;padding:4px;border-radius:12px;width:min(270px,60vw);height:min(270px,60vw);margin:6px auto;flex-shrink:0">' + svg + '</div>';
+    if (Net.local) {
+      h += '<div style="font-size:15px;color:#7CFC9A;font-weight:700">📴 離線區網模式（不需要網際網路）</div>';
+      h += '<div style="font-size:14px;color:#9fb0d8">手機先連到「同一個 Wi-Fi／這台電腦的熱點」，再用相機掃描</div>';
+      h += '<div style="font-size:15px;word-break:break-all;color:#ffd23f;margin:4px 0">' + esc(url) + '</div>';
+      if (Net.local.ips.length > 1) h += '<div style="font-size:12px;color:#9fb0d8">掃不到時可改輸入：' + Net.local.ips.map(ip => esc('http://' + ip + ':' + Net.local.port + '/controller.html')).join('　或　') + '</div>';
+      if (!Net.local.ips.length) h += '<div style="font-size:12px;color:#fcd34d;margin-top:6px">找不到區網 IP：請讓電腦連上 Wi-Fi，或開啟「行動熱點」後重開 server。</div>';
+    } else {
     h += '<div style="font-size:14px;color:#9fb0d8">用手機相機掃描，或開啟下方網址並輸入房間代碼</div>';
     h += '<div style="font-size:56px;font-weight:900;letter-spacing:10px;color:#ffd23f;margin:4px 0">' + Net.code + '</div>';
     h += '<div style="font-size:13px;word-break:break-all;color:#cfe">' + esc(url) + '</div>';
-    if (location.protocol === 'file:') h += '<div style="font-size:12px;color:#fcd34d;margin-top:6px">你目前是用本機檔案開啟；手機會連到網路上的 GitHub Pages 版本（需先在 repo 啟用 Pages）。</div>';
+    }
+    if (Net.local) {}
+    else if (location.protocol === 'file:') h += '<div style="font-size:12px;color:#fcd34d;margin-top:6px">你目前是用本機檔案開啟；手機會連到網路上的 GitHub Pages 版本（需先在 repo 啟用 Pages）。</div>';
     else if (/^(localhost|127\.|\[::1\])/.test(location.hostname)) h += '<div style="font-size:12px;color:#fcd34d;margin-top:6px">網址是 localhost，手機打不開；請改用電腦的區網 IP 或 GitHub Pages 網址開啟本頁。</div>';
   }
   h += '<div style="margin-top:8px;font-size:14px;color:#cfe">已加入 <b>' + Net.phones.size + '</b> / ' + MAXP + ' 人</div>';

@@ -92,7 +92,7 @@ const $ = id => document.getElementById(id);
 const q = new URLSearchParams(location.search);
 const peerOpts = q.get('peerhost') ? { host: q.get('peerhost'), port: +(q.get('peerport') || 9000), path: q.get('peerpath') || '/', secure: q.get('peersecure') === '1' } : {};
 let room = (q.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
-let name = '', peer = null, conn = null, connected = false, retryT = 0, wake = null;
+let LOCAL = false, name = '', peer = null, conn = null, connected = false, retryT = 0, wake = null;
 try { $('nick').value = localStorage.getItem('cargame.nick') || ''; } catch (e) {}
 $('room').value = room;
 if (room) $('msg').textContent = '輸入暱稱後按「加入」';
@@ -123,7 +123,18 @@ document.addEventListener('touchmove', e => { if (!/INPUT/.test(e.target.tagName
 
 // ---- 連線 ----
 function setStatus(txt, ok) { $('slotTxt').textContent = txt; $('dot').className = 'dot' + (ok ? ' ok' : ''); }
+function connectLocal() {
+  clearTimeout(retryT); connected = false; setStatus('連線中…', false);
+  let ws; try { ws = new WebSocket('ws://' + location.host + '/ws?role=phone'); } catch (e) { retryT = setTimeout(connect, 1500); return; }
+  const c = { open: false, send(d) { if (ws.readyState === 1) ws.send(JSON.stringify(d)); }, close() { try { ws.close(); } catch (e) {} } };
+  conn = c;
+  ws.onopen = () => { c.open = true; connected = true; setStatus('已連上，等待分配…', true); c.send({ t: 'join', name }); };
+  ws.onmessage = ev => { let m; try { m = JSON.parse(ev.data); } catch (e) { return; } onMsg(m); };
+  const lost = () => { if (conn !== c) return; c.open = false; if (connected) setStatus('連線中斷，重連中…', false); else setStatus('找不到大螢幕（請確認電腦已開 server 並開啟遊戲）', false); connected = false; clearTimeout(retryT); retryT = setTimeout(connect, 1500); };
+  ws.onclose = lost; ws.onerror = () => {};
+}
 function connect() {
+  if (LOCAL) { connectLocal(); return; }
   clearTimeout(retryT); connected = false; setStatus('連線中…', false);
   if (!peer || peer.destroyed) {
     peer = new Peer(peerOpts);
@@ -175,7 +186,7 @@ if (standalone) $('how').style.display = 'none';
 try { if (!room) { const r = localStorage.getItem('cargame.room'); if (r) $('room').value = r; } } catch (e) {}
 $('go').onclick = () => {
   room = $('room').value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
-  if (room.length !== 4) { $('msg').textContent = '請輸入 4 碼房間代碼'; return; }
+  if (!LOCAL && room.length !== 4) { $('msg').textContent = '請輸入 4 碼房間代碼'; return; }
   try { localStorage.setItem('cargame.room', room); } catch (e) {}
   name = ($('nick').value || '').trim().slice(0, 8) || '手機';
   try { localStorage.setItem('cargame.nick', $('nick').value.trim()); } catch (e) {}
@@ -184,7 +195,8 @@ $('go').onclick = () => {
   try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(w => wake = w).catch(() => {}); } catch (e) {}
   connect();
 };
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { try { if (navigator.wakeLock && !wake) navigator.wakeLock.request('screen').then(w => { wake = w; w.addEventListener('release', () => wake = null); }).catch(() => {}); } catch (e) {} if (peer && !connected) connect(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { try { if (navigator.wakeLock && !wake) navigator.wakeLock.request('screen').then(w => { wake = w; w.addEventListener('release', () => wake = null); }).catch(() => {}); } catch (e) {} if ((peer || LOCAL) && !connected) connect(); } });
+if (location.protocol !== 'file:') fetch('__info', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => { if (j && j.local) { LOCAL = true; $('room').style.display = 'none'; $('msg').textContent = '離線區網模式：輸入暱稱後按「加入」'; } }).catch(() => {});
 $('fs').onclick = () => { try { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); } catch (e) {} };
 if (!document.documentElement.requestFullscreen) $('fs').style.display = 'none';
 </script>
