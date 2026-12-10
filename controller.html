@@ -6,6 +6,11 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>賽車手機控制器</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="theme-color" content="#0b1020">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="賽車控制器">
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;overflow:hidden;background:#0b1020;color:#fff;font-family:system-ui,-apple-system,"Noto Sans TC","Microsoft JhengHei","PingFang TC",sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}
@@ -14,6 +19,14 @@ html,body{margin:0;height:100%;overflow:hidden;background:#0b1020;color:#fff;fon
 #join input{font:inherit;font-size:20px;text-align:center;width:min(260px,80vw);padding:10px;border-radius:12px;border:2px solid #2d3f7c;background:#141d44;color:#fff;touch-action:auto;user-select:text;-webkit-user-select:text;text-transform:uppercase}
 #join input#nick{text-transform:none}
 button{font:inherit;color:#fff;border:0;border-radius:14px;padding:12px 28px;font-size:20px;font-weight:800;background:linear-gradient(180deg,#ff5a66,#d11f3b)}
+#how{background:#1d2a55;font-size:15px;padding:8px 18px}
+#tut{position:fixed;inset:0;z-index:20;background:rgba(5,8,20,.97);display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:18px;overflow:auto;touch-action:auto}
+#tut h2{margin:0;font-size:22px}
+#tut ol{margin:0;padding-left:1.3em;line-height:1.9;font-size:16px;max-width:520px}
+#tut .tabs{display:flex;gap:8px}
+#tut .tabs button{font-size:15px;padding:8px 16px;background:#1d2a55}
+#tut .tabs button.sel{background:#3550c8}
+#tut .note{font-size:13px;color:#9fb0d8;max-width:520px;text-align:center}
 #msg{color:#9fb0d8;font-size:14px;text-align:center;min-height:20px;max-width:90vw}
 #pad{position:fixed;inset:0;display:none}
 #top{position:absolute;left:0;right:0;top:0;height:44px;display:flex;align-items:center;justify-content:center;gap:14px;font-weight:800;font-size:15px;background:rgba(0,0,0,.35);z-index:3;padding:0 10px;border-bottom:3px solid var(--c,#555)}
@@ -40,7 +53,28 @@ button{font:inherit;color:#fff;border:0;border-radius:14px;padding:12px 28px;fon
   <input id="room" placeholder="房間代碼" maxlength="4" autocomplete="off" autocapitalize="characters">
   <input id="nick" placeholder="你的暱稱（可不填）" maxlength="8" autocomplete="off">
   <button id="go">加入</button>
+  <button id="how">📲 如何加到手機主畫面</button>
   <div id="msg"></div>
+</div>
+<div id="tut">
+  <h2>加到手機主畫面</h2>
+  <div class="tabs"><button id="tabI">iPhone / iPad</button><button id="tabA">Android</button></div>
+  <ol id="tutI">
+    <li>請用 <b>Safari</b> 開啟本頁（不是 LINE 或 Chrome 內建瀏覽器）。</li>
+    <li>點下方（或右上）的 <b>分享按鈕</b> ⎋（方框加向上箭頭）。</li>
+    <li>往下滑，選 <b>「加入主畫面」</b>。</li>
+    <li>名稱保留「賽車控制器」，按右上 <b>「加入」</b>。</li>
+    <li>回到主畫面，點新的圖示就能<b>全螢幕</b>開啟。</li>
+  </ol>
+  <ol id="tutA" style="display:none">
+    <li>請用 <b>Chrome</b> 開啟本頁（LINE 內建瀏覽器請先選「用其他瀏覽器開啟」）。</li>
+    <li>點右上角 <b>⋮ 選單</b>。</li>
+    <li>選 <b>「加到主畫面」</b>（或「安裝應用程式」）。</li>
+    <li>按 <b>「安裝」／「新增」</b>。</li>
+    <li>回到主畫面，點新的圖示就能<b>全螢幕</b>開啟。</li>
+  </ol>
+  <div class="note">從主畫面圖示開啟時，網址裡的房間代碼會消失，請在畫面上手動輸入大螢幕顯示的 4 碼代碼。每次大螢幕重開「手機連線」代碼都會換。</div>
+  <button id="tutClose">知道了</button>
 </div>
 <div id="pad">
   <div id="top"><span class="dot" id="dot"></span><span id="slotTxt">連線中…</span><span id="info"></span><button id="fs">全螢幕</button></div>
@@ -131,9 +165,18 @@ setInterval(() => {
   if (key !== lastKey || now - lastSend > 100) { try { conn.send({ t: 'in', s: +steer.toFixed(3), g: gas, b: brake, d: drift }); } catch (e) {} lastKey = key; lastSend = now; }
 }, 16);
 
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const standalone = window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: fullscreen)').matches || navigator.standalone;
+function tutTab(ios) { $('tutI').style.display = ios ? '' : 'none'; $('tutA').style.display = ios ? 'none' : ''; $('tabI').classList.toggle('sel', ios); $('tabA').classList.toggle('sel', !ios); }
+$('how').onclick = () => { tutTab(isIOS); $('tut').style.display = 'flex'; };
+$('tabI').onclick = () => tutTab(true); $('tabA').onclick = () => tutTab(false);
+$('tutClose').onclick = () => $('tut').style.display = 'none';
+if (standalone) $('how').style.display = 'none';
+try { if (!room) { const r = localStorage.getItem('cargame.room'); if (r) $('room').value = r; } } catch (e) {}
 $('go').onclick = () => {
   room = $('room').value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
   if (room.length !== 4) { $('msg').textContent = '請輸入 4 碼房間代碼'; return; }
+  try { localStorage.setItem('cargame.room', room); } catch (e) {}
   name = ($('nick').value || '').trim().slice(0, 8) || '手機';
   try { localStorage.setItem('cargame.nick', $('nick').value.trim()); } catch (e) {}
   $('join').style.display = 'none'; $('pad').style.display = 'block'; $('pad').classList.add('show');
