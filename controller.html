@@ -29,6 +29,13 @@ button{font:inherit;color:#fff;border:0;border-radius:14px;padding:12px 28px;fon
 #tut .note{font-size:13px;color:#9fb0d8;max-width:520px;text-align:center}
 #msg{color:#9fb0d8;font-size:14px;text-align:center;min-height:20px;max-width:90vw}
 #pad{position:fixed;inset:0;display:none}
+#view{position:absolute;left:0;top:44px;width:100%;height:calc(100% - 44px);pointer-events:none;display:block}
+#mn{position:absolute;left:0;right:0;top:44px;bottom:0;z-index:6;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:rgba(5,8,20,.88)}
+#mn .row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+#mn .row button{font-size:16px;padding:10px 16px;background:#1d2a55}
+#mn .row button.sel{background:#3550c8;outline:2px solid #ffd23f}
+#mn #startBtn{font-size:24px;padding:12px 40px}
+#mn .t{font-size:14px;color:#9fb0d8}
 #top{position:absolute;left:0;right:0;top:0;height:44px;display:flex;align-items:center;justify-content:center;gap:14px;font-weight:800;font-size:15px;background:rgba(0,0,0,.35);z-index:3;padding:0 10px;border-bottom:3px solid var(--c,#555)}
 #top .dot{width:10px;height:10px;border-radius:50%;background:#e55}
 #top .dot.ok{background:#3ddc84}
@@ -77,6 +84,8 @@ button{font:inherit;color:#fff;border:0;border-radius:14px;padding:12px 28px;fon
   <button id="tutClose">知道了</button>
 </div>
 <div id="pad">
+  <canvas id="view"></canvas>
+  <div id="mn"><div class="t" id="mnTitle">選擇賽道</div><div class="row" id="mnTr"></div><div class="t">圈數</div><div class="row" id="mnLp"></div><button id="startBtn">🏁 開始比賽</button><div class="t" id="mnWait" style="display:none">等待第一位加入的玩家（房主）選賽道並開始…</div></div>
   <div id="top"><span class="dot" id="dot"></span><span id="slotTxt">連線中…</span><span id="info"></span><button id="fs">全螢幕</button></div>
   <div id="steer"><div id="ring"></div><div id="knob"></div><div id="steerHint">◀ ▶</div></div>
   <div class="btn" id="brake">煞車</div>
@@ -121,6 +130,52 @@ press($('gas'), v => gas = v); press($('brake'), v => brake = v); press($('drift
 ['contextmenu', 'gesturestart', 'selectstart', 'dblclick'].forEach(t => document.addEventListener(t, e => { if (!/INPUT/.test(e.target.tagName)) e.preventDefault(); }));
 document.addEventListener('touchmove', e => { if (!/INPUT/.test(e.target.tagName)) e.preventDefault(); }, { passive: false });
 
+// ---- 手機上的賽道畫面（跟隨自己的車）----
+const V = { trk: null, cars: new Map(), names: {}, me: -1 };
+(() => {
+  const cv = $('view'), g = cv.getContext('2d'); let lt = performance.now(), cam = { x: 0, y: 0, a: 0, ok: false };
+  const lerpA = (a, b, k) => { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return a + d * k; };
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const dt = Math.min(0.1, (now - lt) / 1000); lt = now;
+    const dpr = Math.min(2, window.devicePixelRatio || 1), W = cv.clientWidth, H = cv.clientHeight;
+    if (!W || !H) return;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#1c5f35'; g.fillRect(0, 0, W, H);
+    const T = V.trk; if (!T) { g.fillStyle = '#9fb0d8'; g.font = '16px system-ui'; g.textAlign = 'center'; g.fillText('等待大螢幕…', W / 2, H / 2); return; }
+    const k = 1 - Math.exp(-dt * 16);
+    for (const o of V.cars.values()) { o.x += (o.tx - o.x) * k; o.y += (o.ty - o.y) * k; o.a = lerpA(o.a, o.ta, k); if (Math.hypot(o.tx - o.x, o.ty - o.y) > 300) { o.x = o.tx; o.y = o.ty; } }
+    const me = V.cars.get(V.me);
+    if (me) { if (!cam.ok) { cam.x = me.x; cam.y = me.y; cam.a = me.a; cam.ok = true; } const kc = 1 - Math.exp(-dt * 6); cam.x += (me.x - cam.x) * k; cam.y += (me.y - cam.y) * k; cam.a = lerpA(cam.a, me.a, kc); }
+    else if (!cam.ok) { cam.x = T.c[0]; cam.y = T.c[1]; cam.a = -Math.PI / 2; cam.ok = true; }
+    const sc = H / 380, px = W / 2, py = H * 0.68;
+    g.save(); g.translate(px, py); g.rotate(-Math.PI / 2 - cam.a); g.scale(sc, sc); g.translate(-cam.x, -cam.y);
+    g.lineJoin = 'round'; g.lineCap = 'round';
+    g.beginPath(); for (let i = 0; i < T.c.length; i += 2) i ? g.lineTo(T.c[i], T.c[i + 1]) : g.moveTo(T.c[0], T.c[1]); g.closePath();
+    g.strokeStyle = '#e9edf5'; g.lineWidth = T.half * 2 + 14; g.stroke();
+    g.strokeStyle = '#3b4152'; g.lineWidth = T.half * 2; g.stroke();
+    g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 3; g.setLineDash([22, 26]); g.stroke(); g.setLineDash([]);
+    const sx = T.c[0], sy = T.c[1], dx = T.c[2] - sx, dy = T.c[3] - sy, dl = Math.hypot(dx, dy) || 1, nx = -dy / dl, ny = dx / dl;
+    g.strokeStyle = '#fff'; g.lineWidth = 10; g.setLineDash([10, 10]); g.beginPath(); g.moveTo(sx + nx * T.half, sy + ny * T.half); g.lineTo(sx - nx * T.half, sy - ny * T.half); g.stroke(); g.setLineDash([]);
+    for (const q of T.pads) { g.save(); g.translate(q[0], q[1]); g.rotate(q[2]); g.fillStyle = '#ffd23f'; g.globalAlpha = .85; for (let i = 0; i < 2; i++) { g.beginPath(); g.moveTo(-14 + i * 16, -14); g.lineTo(2 + i * 16, 0); g.lineTo(-14 + i * 16, 14); g.lineTo(-8 + i * 16, 0); g.fill(); } g.restore(); }
+    g.globalAlpha = 1;
+    const list = [...V.cars.entries()].sort((a, b) => (a[0] === V.me) - (b[0] === V.me));
+    for (const [id, o] of list) {
+      g.save(); g.translate(o.x, o.y); g.rotate(o.a);
+      if (o.b) { g.fillStyle = 'rgba(255,170,40,.8)'; g.beginPath(); g.moveTo(-17, -5); g.lineTo(-34, 0); g.lineTo(-17, 5); g.fill(); }
+      g.fillStyle = (T.col && T.col[id]) || '#ccc'; g.strokeStyle = id === V.me ? '#fff' : 'rgba(0,0,0,.6)'; g.lineWidth = id === V.me ? 3 : 1.5;
+      g.beginPath(); g.roundRect ? g.roundRect(-17, -8.5, 34, 17, 5) : g.rect(-17, -8.5, 34, 17); g.fill(); g.stroke();
+      g.fillStyle = 'rgba(20,30,50,.85)'; g.fillRect(-2, -6, 8, 12); g.restore();
+    }
+    g.restore();
+    // 名字（轉成螢幕座標，維持水平）
+    const ca = -Math.PI / 2 - cam.a, cs = Math.cos(ca), sn = Math.sin(ca);
+    g.font = 'bold 11px system-ui'; g.textAlign = 'center';
+    for (const [id, o] of V.cars) { if (id === V.me || !V.names[id]) continue; const rx = (o.x - cam.x) * sc, ry = (o.y - cam.y) * sc, X = px + rx * cs - ry * sn, Y = py + rx * sn + ry * cs; if (X < -40 || X > W + 40 || Y < -20 || Y > H + 20) continue; g.fillStyle = 'rgba(0,0,0,.55)'; const w = g.measureText(V.names[id]).width + 8; g.fillRect(X - w / 2, Y - 30, w, 15); g.fillStyle = '#fff'; g.fillText(V.names[id], X, Y - 19); }
+  }
+  requestAnimationFrame(frame);
+})();
+
 // ---- 連線 ----
 function setStatus(txt, ok) { $('slotTxt').textContent = txt; $('dot').className = 'dot' + (ok ? ' ok' : ''); }
 function connectLocal() {
@@ -157,9 +212,22 @@ function openConn() {
 }
 function onMsg(d) {
   if (!d || typeof d !== 'object') return;
-  if (d.t === 'hello') { document.documentElement.style.setProperty('--c', d.color); setStatus('你是 ' + d.name, true); $('slotTxt').style.color = d.color; }
+  if (d.t === 'trk') { V.trk = d; V.cars.clear(); }
+  else if (d.t === 'w') { const seen = new Set(); for (let i = 0; i + 4 < d.a.length; i += 5) { const k = d.a[i], x = d.a[i + 1], y = d.a[i + 2], g = d.a[i + 3] / 100; seen.add(k); let o = V.cars.get(k); if (!o) { o = { x, y, a: g }; V.cars.set(k, o); } o.tx = x; o.ty = y; o.ta = g; o.b = d.a[i + 4]; } for (const k of [...V.cars.keys()]) if (!seen.has(k)) V.cars.delete(k); }
+  else if (d.t === 'nm') V.names = d.n;
+  else if (d.t === 'hello') { V.me = d.slot; document.documentElement.style.setProperty('--c', d.color); setStatus('你是 ' + d.name, true); $('slotTxt').style.color = d.color; }
   else if (d.t === 'full') { setStatus('房間已滿或比賽進行中，等待空位…', true); $('slotTxt').style.color = '#fff'; }
   else if (d.t === 'st') {
+    const mn = $('mn'), showM = d.st === 'menu' || d.st === 'results';
+    mn.style.display = showM ? 'flex' : 'none';
+    if (showM && d.tn) {
+      const sig = d.tn.join() + d.tr + d.lp + d.own;
+      if (sig !== mn._sig) { mn._sig = sig;
+        $('mnTr').innerHTML = ''; d.tn.forEach((n, i) => { const b = document.createElement('button'); b.textContent = n; if (i === d.tr) b.className = 'sel'; b.disabled = !d.own; b.onclick = () => send({ t: 'cmd', c: 'track', v: i }); $('mnTr').appendChild(b); });
+        $('mnLp').innerHTML = ''; [3, 5, 8].forEach(n => { const b = document.createElement('button'); b.textContent = n + ' 圈'; if (n === d.lp) b.className = 'sel'; b.disabled = !d.own; b.onclick = () => send({ t: 'cmd', c: 'laps', v: n }); $('mnLp').appendChild(b); });
+        $('startBtn').style.display = d.own ? '' : 'none'; $('mnWait').style.display = d.own ? 'none' : '';
+        $('mnTitle').textContent = d.st === 'results' ? '比賽結束！再來一場？' : '選擇賽道'; }
+    }
     const sp = d.sp != null ? Math.round(d.sp * 0.6) : 0;
     if (d.st === 'menu') $('info').textContent = '選單中';
     else if (d.st === 'countdown') $('info').textContent = '準備！按住油門等 GO';
@@ -169,6 +237,8 @@ function onMsg(d) {
   }
   else if (d.t === 'vib') { try { navigator.vibrate && navigator.vibrate(Math.min(300, d.ms | 0)); } catch (e) {} }
 }
+function send(o) { try { if (conn && conn.open) conn.send(o); } catch (e) {} }
+$('startBtn').onclick = () => send({ t: 'cmd', c: 'start' });
 let lastKey = '', lastSend = 0;
 setInterval(() => {
   if (!connected || !conn || !conn.open) return;

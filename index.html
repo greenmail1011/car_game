@@ -1069,6 +1069,13 @@ function onConn(conn) {
   Net.phones.set(conn.peer, ph);
   conn.on('data', d => {
     if (!d || typeof d !== 'object') return; ph.last = performance.now();
+    if (d.t === 'cmd') {
+      if (ph !== ownerPhone() || (G.state !== 'menu' && G.state !== 'results')) return;
+      if (d.c === 'track') { const i = clamp(d.v | 0, 0, TRACK_DEFS.length - 1); settings.track = i; track = tracks[i]; saveSettings(); syncMenu(); }
+      else if (d.c === 'laps' && [3, 5, 8].includes(d.v)) { settings.laps = d.v; saveSettings(); syncMenu(); }
+      else if (d.c === 'start') startRace();
+      return;
+    }
     if (d.t === 'in') { ph.in.steer = clamp(+d.s || 0, -1, 1); ph.in.gas = clamp(+d.g || 0, 0, 1); ph.in.brake = clamp(+d.b || 0, 0, 1); ph.in.drift = !!d.d; }
     else if (d.t === 'join') { ph.name = String(d.name || '手機').replace(/[\u0000-\u001f<>]/g, '').slice(0, 8) || '手機'; { let nm = ph.name, k = 2; const used = new Set([...Net.phones.values()].filter(x => x !== ph).map(x => x.name)); while (used.has(nm)) nm = ph.name.slice(0, 7) + k++; ph.name = nm; } ph.joined = true; tryAssignPhones(); renderNet(); lastMenuSig = ''; }
   });
@@ -1076,6 +1083,7 @@ function onConn(conn) {
   conn.on('close', gone); conn.on('error', gone);
   renderNet();
 }
+function ownerPhone() { for (const p of Net.phones.values()) if (p.joined && p.slot >= 0) return p; return null; }
 function dropPhone(id) {
   const ph = Net.phones.get(id); if (!ph) return;
   Net.phones.delete(id); try { ph.conn.close(); } catch (e) {}
@@ -1103,15 +1111,32 @@ function rumbleCar(car, strong, weak, ms) {
 }
 function netTick(now) {
   if (!Net.phones.size) return;
+  netView(now);
   if (now - Net.lastCheck > 1000) { Net.lastCheck = now; for (const [id, ph] of Net.phones) if (now - ph.last > 6000) dropPhone(id); tryAssignPhones(); }
   if (now - Net.lastSt > 200) {
     Net.lastSt = now;
     for (const ph of Net.phones.values()) {
       if (ph.slot < 0 || !ph.conn.open) continue;
       const c = G.cars.find(c => c.slotIdx === ph.slot);
-      try { ph.conn.send({ t: 'st', st: G.state, r: c ? c.rank : 0, n: G.cars.length, l: c ? clamp(c.lap + 1, 1, G.laps) : 0, L: G.laps, sp: c ? Math.round(c.speed) : 0, fin: c ? c.finished : false }); } catch (e) {}
+      try { ph.conn.send({ t: 'st', st: G.state, r: c ? c.rank : 0, n: G.cars.length, l: c ? clamp(c.lap + 1, 1, G.laps) : 0, L: G.laps, sp: c ? Math.round(c.speed) : 0, fin: c ? c.finished : false, own: ph === ownerPhone(), tr: settings.track, lp: settings.laps, tn: (G.state === 'menu' || G.state === 'results') ? TRACK_DEFS.map(d => d.name) : null }); } catch (e) {}
     }
   }
+}
+function trackMsg() {
+  const T = track, c = []; for (let i = 0; i < T.N; i += 4) c.push(Math.round(T.cx[i]), Math.round(T.cy[i]));
+  return { t: 'trk', c, pads: T.pads.map(p => [Math.round(p.x), Math.round(p.y), +p.ang.toFixed(2)]), col: COLORS, half: HALF };
+}
+let _trkMsg = null, _trkFor = null, lastW = 0, lastNm = 0;
+function netView(now) {
+  if (!track) return;
+  if (_trkFor !== track) { _trkFor = track; _trkMsg = trackMsg(); for (const ph of Net.phones.values()) ph.trk = null; }
+  const live = G.cars.length && (G.state === 'race' || G.state === 'countdown' || G.state === 'paused' || G.state === 'results');
+  for (const ph of Net.phones.values()) if (ph.slot >= 0 && ph.conn.open && ph.trk !== track) { ph.trk = track; try { ph.conn.send(_trkMsg); } catch (e) {} }
+  if (now - lastNm > 1000) { lastNm = now; const n = {}; for (const c of G.cars) n[c.slotIdx] = c.name; const m = { t: 'nm', n }; for (const ph of Net.phones.values()) if (ph.slot >= 0 && ph.conn.open) try { ph.conn.send(m); } catch (e) {} }
+  if (!live || now - lastW < 50) return; lastW = now;
+  const a = []; for (const c of G.cars) a.push(c.slotIdx, Math.round(c.x), Math.round(c.y), Math.round(c.ang * 100), c.boostT > 0 ? 1 : 0);
+  const m = { t: 'w', a };
+  for (const ph of Net.phones.values()) if (ph.slot >= 0 && ph.conn.open) try { ph.conn.send(m); } catch (e) {}
 }
 function phoneOnly() {
   for (let i = 0; i < LOCAL; i++) if (!phoneBySlot(i)) settings.modes[i] = 'off';
