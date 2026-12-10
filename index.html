@@ -17,6 +17,7 @@ canvas#gl{display:none}
 #netPanel .panel{gap:8px}
 #netBody{display:flex;flex-direction:column;align-items:center;gap:6px}
 #netBody>*{flex-shrink:0}
+#resBody{max-height:62vh;overflow:auto}
 .panel{width:min(1100px,100%);display:flex;flex-direction:column;gap:14px;margin:auto}
 h1{font-size:clamp(28px,5vw,54px);letter-spacing:2px;text-align:center;font-weight:900;background:linear-gradient(90deg,#ff4d5a,#ffd23f,#3ddc84,#3da5ff,#c07bff);-webkit-background-clip:text;background-clip:text;color:transparent;font-style:italic}
 .sub{text-align:center;color:#9fb0d8;font-size:14px}
@@ -126,6 +127,8 @@ const KEYMAPS = {
   arrows: { up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'], drift: ['Slash', 'Enter'] },
   numpad: { up: ['Numpad8'], down: ['Numpad2', 'Numpad5'], left: ['Numpad4'], right: ['Numpad6'], drift: ['Numpad0', 'Numpad7', 'Numpad9'] }
 };
+const LOCAL = 5, MAXP = 24;
+for (let i = LOCAL; i < MAXP; i++) { SLOTS.push({ name: 'P' + (i + 1), kind: 'phone', dev: '手機', hint: '' }); COLORS.push('hsl(' + Math.round((i * 137.5) % 360) + ',78%,58%)'); }
 const TRACK_DEFS = [
   { name: '經典環道', grass: '#2c6b3a', pts: [[320,170],[700,120],[1100,150],[1400,260],[1480,470],[1330,640],[1050,700],[900,590],[700,560],[580,700],[360,780],[170,640],[150,400]], padFr: [0.12, 0.33, 0.55, 0.78, 0.92] },
   { name: '蜿蜒山路', grass: '#3a6b2c', pts: [[250,200],[640,130],[960,200],[1250,150],[1460,290],[1430,500],[1210,540],[1120,690],[960,810],[720,760],[480,830],[210,720],[160,450]], padFr: [0.10, 0.30, 0.50, 0.72, 0.90] },
@@ -169,7 +172,7 @@ function buildTrack(def) {
   tang();
   // 把起跑線搬到最長的直線上（發車格在線後方、起跑後方也要夠直）
   { let bestS = 0, bestV = 1e9;
-    for (let i = 0; i < N; i++) { let v = 0; for (let k = -34; k <= 26; k++) v += Math.abs(norm(ha[(i + k + 1 + N) % N] - ha[(i + k + N) % N])); if (v < bestV) { bestV = v; bestS = i; } }
+    for (let i = 0; i < N; i++) { let v = 0; for (let k = -52; k <= 24; k++) v += Math.abs(norm(ha[(i + k + 1 + N) % N] - ha[(i + k + N) % N])); if (v < bestV) { bestV = v; bestS = i; } }
     const nx_ = new Float64Array(N), ny_ = new Float64Array(N);
     for (let i = 0; i < N; i++) { nx_[i] = cx[(i + bestS) % N]; ny_[i] = cy[(i + bestS) % N]; }
     cx.set(nx_); cy.set(ny_); tang(); }
@@ -179,7 +182,7 @@ function buildTrack(def) {
   def.padFr.forEach((fr, k) => {
     const c0 = Math.round(fr * N); let best = 1e9, bi = c0;
     for (let d = -Math.round(0.05 * N); d <= Math.round(0.05 * N); d++) { const i = (c0 + d + N) % N, c = curv(i); if (c < best) { best = c; bi = i; } }
-    if (bi < 18 || bi > N - 18) return;
+    if (bi < 26 || bi > N - 60) return;
     const off = (k % 2 ? 1 : -1) * 20, nx = -ty[bi], ny = tx[bi];
     T.pads.push({ x: cx[bi] + nx * off, y: cy[bi] + ny * off, ang: ha[bi], idx: bi });
   });
@@ -309,7 +312,7 @@ const Sfx = {
   go() { this.tone(1320, 0.5, 'square', 0.14); },
   boost() { this.tone(300, 0.35, 'sawtooth', 0.09, 1100); },
   pad() { this.tone(420, 0.4, 'sawtooth', 0.10, 1500); },
-  hit(v) { this.noise(0.15, clamp(v / 400, 0.05, 0.35), 700); this.tone(90, 0.12, 'sine', clamp(v / 500, 0.08, 0.3)); },
+  hit(v) { const t = performance.now(); if (t - (this._h || 0) < 90) return; this._h = t; this.noise(0.15, clamp(v / 400, 0.05, 0.35), 700); this.tone(90, 0.12, 'sine', clamp(v / 500, 0.08, 0.3)); },
   lap() { this.tone(880, 0.12, 'triangle', 0.15); setTimeout(() => this.tone(1175, 0.2, 'triangle', 0.15), 110); },
   finish() { [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => this.tone(f, 0.25, 'triangle', 0.16), i * 120)); },
   engine(speedRatio, active) {
@@ -371,15 +374,17 @@ let tracks = [], track = null;
 let G = { state: 'menu', cars: [], particles: [], raceTime: 0, cd: 0, goMsg: 0, laps: 5, finishedAt: null, order: 0, endTimer: 0, paused: false };
 const settings = { track: 0, laps: 5, modes: ['human', 'human', 'human', 'human', 'human'] };
 try { const s = JSON.parse(localStorage.getItem('cargame.v1') || 'null'); if (s) { settings.track = clamp(s.track | 0, 0, TRACK_DEFS.length - 1); if ([3, 5, 8].includes(s.laps)) settings.laps = s.laps; if (Array.isArray(s.modes) && s.modes.length === 5) settings.modes = s.modes.map(m => m === 'off' ? 'off' : m === 'phone' ? 'phone' : 'human'); } } catch (e) {}
-const saveSettings = () => { try { localStorage.setItem('cargame.v1', JSON.stringify(settings)); } catch (e) {} };
+while (settings.modes.length < MAXP) settings.modes.push('phone');
+const saveSettings = () => { try { localStorage.setItem('cargame.v1', JSON.stringify({ track: settings.track, laps: settings.laps, modes: settings.modes.slice(0, LOCAL) })); } catch (e) {} };
 
 function toast(msg, ms = 2200) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), ms); }
 
-function makeCar(slotIdx, mode, gridSlot) {
-  const T = track, N = T.N;
-  const row = Math.floor(gridSlot / 2), side = gridSlot % 2 ? 1 : -1;
-  const idx = ((N - 6 - row * 6 - (gridSlot % 2) * 3) % N + N) % N;
-  const nx = -T.ty[idx], ny = T.tx[idx], off = side * 24;
+function makeCar(slotIdx, mode, gridSlot, total) {
+  const T = track, N = T.N, cols = total > 10 ? 3 : 2;
+  const row = Math.floor(gridSlot / cols), col = gridSlot % cols, rowStep = total > 10 ? 5 : 6;
+  const side = cols === 3 ? col - 1 : (col ? 1 : -1), off = side * (cols === 3 ? 38 : 24);
+  const idx = ((N - 6 - row * rowStep - (col % 2) * 2) % N + N) % N;
+  const nx = -T.ty[idx], ny = T.tx[idx];
   const x = T.cx[idx] + nx * off, y = T.cy[idx] + ny * off, ang = T.ha[idx];
   const slot = SLOTS[slotIdx];
   return {
@@ -403,14 +408,14 @@ function startRace() {
   SLOTS.forEach((s, i) => {
     let m = settings.modes[i];
     if (m === 'off') return;
-    if (m === 'phone') { const ph = phoneBySlot(i); if (!ph) { note.push(s.name + ' 沒有手機連線，已略過'); return; } list.push({ i, m }); return; }
+    if (m === 'phone') { const ph = phoneBySlot(i); if (!ph) { if (i < LOCAL) note.push(s.name + ' 沒有手機連線，已略過'); return; } list.push({ i, m }); return; }
     if (s.kind === 'pad' && !padFor(s.pad)) { note.push(s.name + ' 手把未連線，已略過（按手把任意鍵後再開始）'); return; }
     list.push({ i, m });
   });
   if (!list.length) { toast('請至少開啟一位玩家'); return; }
   // 隨機發車順位
   for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
-  G.cars = list.map((e, gi) => { const c = makeCar(e.i, e.m, gi); if (c.phone) { const ph = phoneBySlot(e.i); c.nick = ph ? ph.name : ''; } return c; });
+  G.cars = list.map((e, gi) => { const c = makeCar(e.i, e.m, gi, list.length); if (c.phone) { const ph = phoneBySlot(e.i); c.nick = ph ? ph.name : ''; if (ph) c.name = ph.name; } return c; });
   G.particles = []; G.raceTime = 0; G.cd = 3.2; G.goMsg = 0; G.laps = settings.laps; G.firstFinish = null; G.order = 0; G.endTimer = 0; G.paused = false; G.beeped = 3;
   G.state = 'countdown';
   rebuildCars3D();
@@ -530,7 +535,7 @@ function carStep(car, dt) {
           car.finished = true; car.finishTime = G.raceTime; car.finishOrder = ++G.order; car.auto = true;
           if (G.firstFinish == null) G.firstFinish = G.raceTime;
           if (!car.isAI) Sfx.finish(); else Sfx.lap();
-          toast(car.name + ' 完賽！第 ' + car.finishOrder + ' 名（' + fmt(car.finishTime) + '）', 2000);
+          if (car.finishOrder <= 3) toast(car.name + ' 完賽！第 ' + car.finishOrder + ' 名（' + fmt(car.finishTime) + '）', 2000);
         } else if (!car.isAI) { Sfx.lap(); }
       }
     }
@@ -707,8 +712,8 @@ function drawCar(c, x, y, a, t) {
 }
 
 function drawHUD() {
-  const cs = G.cars.slice().sort((a, b) => a.rank - b.rank);
-  const rowH = 27, w = 232, h = 30 + cs.length * rowH;
+  const cs = G.cars.slice().sort((a, b) => a.rank - b.rank).slice(0, 10);
+  const rowH = G.cars.length > 10 ? 24 : 27, w = 232, h = 30 + cs.length * rowH + (G.cars.length > 10 ? 18 : 0);
   ctx.fillStyle = 'rgba(8,12,30,0.62)'; rr(ctx, 12, 12, w, h, 12); ctx.fill();
   ctx.font = '700 12px ' + FONT; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#9fb0d8';
   ctx.fillText('排名', 24, 28); ctx.textAlign = 'right'; ctx.fillText('圈數', 12 + w - 14, 28);
@@ -981,7 +986,7 @@ function overlay3D(alpha) {
   for (const c of G.cars) {
     v.set(lerp(c.px, c.x, alpha), 26, lerp(c.py, c.y, alpha)).project(R3.camera);
     const sx = (v.x * 0.5 + 0.5) * w, sy = (-v.y * 0.5 + 0.5) * h;
-    ctx.font = '800 13px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '800 ' + (G.cars.length > 10 ? 11 : 13) + 'px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const lw = ctx.measureText(c.name).width + 12;
     ctx.fillStyle = 'rgba(8,12,28,0.7)'; rr(ctx, sx - lw / 2, sy - 18, lw, 17, 8); ctx.fill();
     ctx.fillStyle = c.color; ctx.fillText(c.name, sx, sy - 9.5);
@@ -1023,13 +1028,13 @@ function netStart() {
   make();
 }
 function onConn(conn) {
-  if (Net.phones.size >= 8) { try { conn.on('open', () => { conn.send({ t: 'full' }); setTimeout(() => conn.close(), 300); }); } catch (e) {} return; }
+  if (Net.phones.size >= MAXP) { try { conn.on('open', () => { conn.send({ t: 'full' }); setTimeout(() => conn.close(), 300); }); } catch (e) {} return; }
   const ph = { conn, name: '手機', slot: -1, joined: false, in: { steer: 0, gas: 0, brake: 0, drift: false, analog: true }, last: performance.now(), vibAt: 0 };
   Net.phones.set(conn.peer, ph);
   conn.on('data', d => {
     if (!d || typeof d !== 'object') return; ph.last = performance.now();
     if (d.t === 'in') { ph.in.steer = clamp(+d.s || 0, -1, 1); ph.in.gas = clamp(+d.g || 0, 0, 1); ph.in.brake = clamp(+d.b || 0, 0, 1); ph.in.drift = !!d.d; }
-    else if (d.t === 'join') { ph.name = String(d.name || '手機').replace(/[\u0000-\u001f<>]/g, '').slice(0, 8) || '手機'; ph.joined = true; tryAssignPhones(); renderNet(); lastMenuSig = ''; }
+    else if (d.t === 'join') { ph.name = String(d.name || '手機').replace(/[\u0000-\u001f<>]/g, '').slice(0, 8) || '手機'; { let nm = ph.name, k = 2; const used = new Set([...Net.phones.values()].filter(x => x !== ph).map(x => x.name)); while (used.has(nm)) nm = ph.name.slice(0, 7) + k++; ph.name = nm; } ph.joined = true; tryAssignPhones(); renderNet(); lastMenuSig = ''; }
   });
   const gone = () => dropPhone(conn.peer);
   conn.on('close', gone); conn.on('error', gone);
@@ -1038,12 +1043,12 @@ function onConn(conn) {
 function dropPhone(id) {
   const ph = Net.phones.get(id); if (!ph) return;
   Net.phones.delete(id); try { ph.conn.close(); } catch (e) {}
-  if (ph.slot >= 0) toast(SLOTS[ph.slot].name + ' 手機已斷線', 2000);
+  if (ph.slot >= 0) toast(ph.name + ' 已斷線', 2000);
   lastMenuSig = ''; renderNet();
 }
 function slotFreeFor(i) {
   if (phoneBySlot(i)) return 0; const m = settings.modes[i], s = SLOTS[i];
-  if (m === 'phone') return 3; if (m === 'off') return 2; if (m === 'human' && s.kind === 'pad' && !padFor(s.pad)) return 1; return 0;
+  if (i >= LOCAL) return 0.5; if (m === 'phone') return 3; if (m === 'off') return 2; if (m === 'human' && s.kind === 'pad' && !padFor(s.pad)) return 1; return 0;
 }
 function tryAssignPhones() {
   if (G.state !== 'menu' && G.state !== 'results') return;
@@ -1051,8 +1056,8 @@ function tryAssignPhones() {
     if (!ph.joined || ph.slot >= 0) continue;
     let best = -1, bs = 0; for (let i = 0; i < SLOTS.length; i++) { const f = slotFreeFor(i); if (f > bs) { bs = f; best = i; } }
     if (best < 0) { try { ph.conn.send({ t: 'full' }); } catch (e) {} continue; }
-    ph.slot = best; settings.modes[best] = 'phone'; saveSettings();
-    try { ph.conn.send({ t: 'hello', slot: best, name: SLOTS[best].name, color: COLORS[best] }); } catch (e) {}
+    ph.slot = best; settings.modes[best] = 'phone'; if (best < LOCAL) saveSettings();
+    try { ph.conn.send({ t: 'hello', slot: best, name: best < LOCAL ? SLOTS[best].name : ph.name, color: COLORS[best] }); } catch (e) {}
     toast(ph.name + ' 加入為 ' + SLOTS[best].name, 2000); syncMenu();
   }
 }
@@ -1072,6 +1077,10 @@ function netTick(now) {
     }
   }
 }
+function phoneOnly() {
+  for (let i = 0; i < LOCAL; i++) if (!phoneBySlot(i)) settings.modes[i] = 'off';
+  saveSettings(); syncMenu(); toast('已關閉本機空車位，只剩手機玩家', 2000);
+}
 function renderNet() {
   const b = $('netBody'); if (!b || $('netPanel').classList.contains('hidden')) return;
   let h = '';
@@ -1088,13 +1097,15 @@ function renderNet() {
     if (location.protocol === 'file:') h += '<div style="font-size:12px;color:#fcd34d;margin-top:6px">你目前是用本機檔案開啟；手機會連到網路上的 GitHub Pages 版本（需先在 repo 啟用 Pages）。</div>';
     else if (/^(localhost|127\.|\[::1\])/.test(location.hostname)) h += '<div style="font-size:12px;color:#fcd34d;margin-top:6px">網址是 localhost，手機打不開；請改用電腦的區網 IP 或 GitHub Pages 網址開啟本頁。</div>';
   }
-  h += '<div style="margin-top:10px;text-align:left;width:100%">';
-  if (!Net.phones.size) h += '<div style="color:#8fa0cc;text-align:center;font-size:14px">尚無手機加入</div>';
+  h += '<div style="margin-top:8px;font-size:14px;color:#cfe">已加入 <b>' + Net.phones.size + '</b> / ' + MAXP + ' 人</div>';
+  if (Net.phones.size) h += '<div style="max-height:26vh;overflow:auto;width:100%;display:flex;flex-wrap:wrap;gap:6px;justify-content:center;padding:6px">';
   for (const ph of Net.phones.values()) {
-    const s = ph.slot >= 0 ? SLOTS[ph.slot].name : '等待空位'; const c = ph.slot >= 0 ? COLORS[ph.slot] : '#888';
-    h += '<div style="padding:6px 10px;border-bottom:1px solid #2d3f7c"><span class="dot" style="background:' + c + '"></span><b>' + esc(s) + '</b> · ' + esc(ph.name) + '</div>';
+    const c = ph.slot >= 0 ? COLORS[ph.slot] : '#888';
+    h += '<span style="padding:4px 10px;border-radius:999px;background:#1d2a55;font-size:13px"><span class="dot" style="background:' + c + ';width:10px;height:10px;margin-right:5px"></span>' + esc(ph.name) + (ph.slot < 0 ? '（等位）' : '') + '</span>';
   }
-  h += '</div>'; b.innerHTML = h;
+  if (Net.phones.size) h += '</div>';
+  h += '<button onclick="phoneOnly()" style="font-size:15px;margin-top:6px">只用手機玩家（關閉本機空車位）</button>';
+  b.innerHTML = h; $('netBtn').textContent = '📱 手機連線（' + Net.phones.size + ' 人）';
 }
 
 /* ===================== 主迴圈 ===================== */
@@ -1156,7 +1167,7 @@ function buildMenu() {
   const lr = $('lapRow');
   [3, 5, 8].forEach(n => { const b = document.createElement('button'); b.textContent = n + ' 圈'; b.dataset.n = n; b.onclick = () => { settings.laps = n; saveSettings(); syncMenu(); b.blur(); }; lr.appendChild(b); });
   const cards = $('cards');
-  SLOTS.forEach((s, i) => {
+  SLOTS.slice(0, LOCAL).forEach((s, i) => {
     const d = document.createElement('div'); d.className = 'card'; d.id = 'card' + i; d.style.setProperty('--c', COLORS[i]);
     d.innerHTML = '<h3>' + s.name + '</h3><div class="dev">' + s.dev + '</div><div class="st" id="st' + i + '"></div><div class="hint">' + s.hint + '</div><button id="mode' + i + '"></button>';
     cards.appendChild(d);
@@ -1167,14 +1178,14 @@ function buildMenu() {
 function syncMenu() {
   [...$('trackRow').querySelectorAll('button')].forEach(b => b.classList.toggle('sel', +b.dataset.i === settings.track));
   [...$('lapRow').querySelectorAll('button')].forEach(b => b.classList.toggle('sel', +b.dataset.n === settings.laps));
-  SLOTS.forEach((s, i) => { $('mode' + i).textContent = '狀態：' + MODE_TXT[settings.modes[i]] + '（點擊切換）'; $('card' + i).classList.toggle('off', settings.modes[i] === 'off');
+  SLOTS.slice(0, LOCAL).forEach((s, i) => { $('mode' + i).textContent = '狀態：' + MODE_TXT[settings.modes[i]] + '（點擊切換）'; $('card' + i).classList.toggle('off', settings.modes[i] === 'off');
     const ph = settings.modes[i] === 'phone'; $('card' + i).querySelector('.hint').innerHTML = ph ? PHONE_HINT : s.hint; $('card' + i).querySelector('.dev').textContent = ph ? '手機（觸控）' : s.dev; });
   lastMenuSig = ''; refreshCards();
 }
 function refreshCards() {
-  let sig = padMap.join(',') + '|' + settings.modes.join(',') + '|' + SLOTS.map((_, i) => { const p = phoneBySlot(i); return p ? p.name : ''; }).join(',');
+  let sig = padMap.join(',') + '|' + settings.modes.join(',') + '|' + SLOTS.slice(0, LOCAL).map((_, i) => { const p = phoneBySlot(i); return p ? p.name : ''; }).join(',') + '|' + Net.phones.size;
   if (sig === lastMenuSig) return; lastMenuSig = sig;
-  SLOTS.forEach((s, i) => {
+  SLOTS.slice(0, LOCAL).forEach((s, i) => {
     const el = $('st' + i), m = settings.modes[i];
     if (m === 'off') { el.className = 'st'; el.textContent = '未參賽'; return; }
     if (m === 'ai') { el.className = 'st ok'; el.textContent = '電腦駕駛'; return; }
