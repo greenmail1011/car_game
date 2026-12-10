@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>賽車手機控制器</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:#0b1020;color:#fff;font-family:system-ui,-apple-system,"Noto Sans TC","Microsoft JhengHei","PingFang TC",sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}
+#join{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;background:radial-gradient(ellipse at 50% 30%,#1a2a60,#050814)}
+#join h1{margin:0;font-size:28px;font-style:italic;background:linear-gradient(90deg,#ff4d5a,#ffd23f,#3ddc84,#3da5ff,#c07bff);-webkit-background-clip:text;background-clip:text;color:transparent}
+#join input{font:inherit;font-size:20px;text-align:center;width:min(260px,80vw);padding:10px;border-radius:12px;border:2px solid #2d3f7c;background:#141d44;color:#fff;touch-action:auto;user-select:text;-webkit-user-select:text;text-transform:uppercase}
+#join input#nick{text-transform:none}
+button{font:inherit;color:#fff;border:0;border-radius:14px;padding:12px 28px;font-size:20px;font-weight:800;background:linear-gradient(180deg,#ff5a66,#d11f3b)}
+#msg{color:#9fb0d8;font-size:14px;text-align:center;min-height:20px;max-width:90vw}
+#pad{position:fixed;inset:0;display:none}
+#top{position:absolute;left:0;right:0;top:0;height:44px;display:flex;align-items:center;justify-content:center;gap:14px;font-weight:800;font-size:15px;background:rgba(0,0,0,.35);z-index:3;padding:0 10px;border-bottom:3px solid var(--c,#555)}
+#top .dot{width:10px;height:10px;border-radius:50%;background:#e55}
+#top .dot.ok{background:#3ddc84}
+#steer{position:absolute;left:0;top:44px;bottom:0;width:52%;}
+#ring{position:absolute;width:150px;height:150px;border-radius:50%;border:3px solid rgba(255,255,255,.35);background:rgba(255,255,255,.06);transform:translate(-50%,-50%);display:none;pointer-events:none}
+#knob{position:absolute;width:64px;height:64px;border-radius:50%;background:rgba(255,255,255,.55);transform:translate(-50%,-50%);display:none;pointer-events:none}
+#steerHint{position:absolute;left:0;right:0;bottom:12%;text-align:center;font-size:44px;letter-spacing:20px;color:rgba(255,255,255,.25);pointer-events:none}
+.btn{position:absolute;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:900;letter-spacing:1px;border:4px solid rgba(255,255,255,.5);transition:transform .05s,filter .05s;touch-action:none}
+.btn.on{transform:scale(.93);filter:brightness(1.5)}
+#gas{width:38vmin;height:38vmin;right:3vmin;bottom:3vmin;background:radial-gradient(circle at 35% 30%,#4be38a,#1a8f4a);font-size:5.5vmin}
+#brake{width:25vmin;height:25vmin;right:5vmin;bottom:calc(38vmin + 6vmin);background:radial-gradient(circle at 35% 30%,#ff6b6b,#b21f2d);font-size:4vmin}
+#drift{width:30vmin;height:30vmin;right:calc(38vmin + 7vmin);bottom:3vmin;background:radial-gradient(circle at 35% 30%,#6ec8ff,#2b5fd0);font-size:4.5vmin}
+#rot{position:fixed;inset:0;background:#0b1020;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;z-index:9;font-size:20px;text-align:center}
+@media (orientation:portrait){#pad.show~#rot{display:flex}}
+#fs{position:absolute;right:8px;top:6px;z-index:4;font-size:14px;padding:4px 10px;border-radius:8px;background:rgba(255,255,255,.15)}
+</style>
+</head>
+<body>
+<div id="join">
+  <h1>五人極速賽車</h1>
+  <div style="color:#9fb0d8">手機控制器</div>
+  <input id="room" placeholder="房間代碼" maxlength="4" autocomplete="off" autocapitalize="characters">
+  <input id="nick" placeholder="你的暱稱（可不填）" maxlength="8" autocomplete="off">
+  <button id="go">加入</button>
+  <div id="msg"></div>
+</div>
+<div id="pad">
+  <div id="top"><span class="dot" id="dot"></span><span id="slotTxt">連線中…</span><span id="info"></span><button id="fs">全螢幕</button></div>
+  <div id="steer"><div id="ring"></div><div id="knob"></div><div id="steerHint">◀ ▶</div></div>
+  <div class="btn" id="brake">煞車</div>
+  <div class="btn" id="drift">漂移</div>
+  <div class="btn" id="gas">油門</div>
+</div>
+<div id="rot"><div style="font-size:60px">📱↻</div>請把手機橫過來</div>
+
+<script src="peerjs.min.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const q = new URLSearchParams(location.search);
+const peerOpts = q.get('peerhost') ? { host: q.get('peerhost'), port: +(q.get('peerport') || 9000), path: q.get('peerpath') || '/', secure: q.get('peersecure') === '1' } : {};
+let room = (q.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+let name = '', peer = null, conn = null, connected = false, retryT = 0, wake = null;
+try { $('nick').value = localStorage.getItem('cargame.nick') || ''; } catch (e) {}
+$('room').value = room;
+if (room) $('msg').textContent = '輸入暱稱後按「加入」';
+
+// ---- 輸入狀態 ----
+let steer = 0, gas = 0, brake = 0, drift = 0;
+function press(el, setter) {
+  const ids = new Set();
+  const on = e => { e.preventDefault(); ids.add(e.pointerId); try { el.setPointerCapture(e.pointerId); } catch (x) {} el.classList.add('on'); setter(1); };
+  const off = e => { ids.delete(e.pointerId); if (!ids.size) { el.classList.remove('on'); setter(0); } };
+  el.addEventListener('pointerdown', on);
+  el.addEventListener('pointerup', off); el.addEventListener('pointercancel', off); el.addEventListener('lostpointercapture', off);
+}
+press($('gas'), v => gas = v); press($('brake'), v => brake = v); press($('drift'), v => drift = v);
+// 浮動式轉向盤：手指按下的位置為中心，左右滑動
+(() => {
+  const z = $('steer'), ring = $('ring'), knob = $('knob'); let pid = null, ox = 0, oy = 0;
+  const R = () => Math.min(90, z.clientWidth * 0.3);
+  const move = e => { const dx = e.clientX - ox; steer = Math.max(-1, Math.min(1, dx / R())); const kx = ox + Math.max(-R(), Math.min(R(), dx)); knob.style.left = kx + 'px'; knob.style.top = oy + 'px'; };
+  z.addEventListener('pointerdown', e => { if (pid !== null) return; e.preventDefault(); pid = e.pointerId; try { z.setPointerCapture(pid); } catch (x) {} ox = e.clientX; oy = e.clientY;
+    ring.style.display = knob.style.display = 'block'; ring.style.left = ox + 'px'; ring.style.top = oy + 'px'; $('steerHint').style.display = 'none'; move(e); });
+  z.addEventListener('pointermove', e => { if (e.pointerId === pid) move(e); });
+  const end = e => { if (e.pointerId !== pid) return; pid = null; steer = 0; ring.style.display = knob.style.display = 'none'; $('steerHint').style.display = 'block'; };
+  z.addEventListener('pointerup', end); z.addEventListener('pointercancel', end); z.addEventListener('lostpointercapture', end);
+})();
+['contextmenu', 'gesturestart', 'selectstart', 'dblclick'].forEach(t => document.addEventListener(t, e => { if (!/INPUT/.test(e.target.tagName)) e.preventDefault(); }));
+document.addEventListener('touchmove', e => { if (!/INPUT/.test(e.target.tagName)) e.preventDefault(); }, { passive: false });
+
+// ---- 連線 ----
+function setStatus(txt, ok) { $('slotTxt').textContent = txt; $('dot').className = 'dot' + (ok ? ' ok' : ''); }
+function connect() {
+  clearTimeout(retryT); connected = false; setStatus('連線中…', false);
+  if (!peer || peer.destroyed) {
+    peer = new Peer(peerOpts);
+    peer.on('open', openConn);
+    peer.on('disconnected', () => { try { peer.reconnect(); } catch (e) {} });
+    peer.on('error', e => {
+      if (e.type === 'peer-unavailable') { setStatus('找不到房間 ' + room + '（大螢幕要先開「手機連線」面板）', false); retryT = setTimeout(connect, 2500); }
+      else if (e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error' || e.type === 'socket-closed') { setStatus('網路不穩，重試中…', false); try { peer.destroy(); } catch (x) {} retryT = setTimeout(connect, 2500); }
+      else { setStatus('連線錯誤：' + e.type, false); retryT = setTimeout(connect, 3000); }
+    });
+  } else if (peer.open) openConn();
+}
+function openConn() {
+  if (conn) { try { conn.close(); } catch (e) {} }
+  conn = peer.connect('hcar-' + room, { reliable: false, serialization: 'json' });
+  conn.on('open', () => { connected = true; setStatus('已連上，等待分配…', true); conn.send({ t: 'join', name }); });
+  conn.on('data', onMsg);
+  const lost = () => { if (conn && connected) { connected = false; setStatus('連線中斷，重連中…', false); clearTimeout(retryT); retryT = setTimeout(connect, 1200); } };
+  conn.on('close', lost); conn.on('error', lost);
+}
+function onMsg(d) {
+  if (!d || typeof d !== 'object') return;
+  if (d.t === 'hello') { document.documentElement.style.setProperty('--c', d.color); setStatus('你是 ' + d.name, true); $('slotTxt').style.color = d.color; }
+  else if (d.t === 'full') { setStatus('房間已滿或比賽進行中，等待空位…', true); $('slotTxt').style.color = '#fff'; }
+  else if (d.t === 'st') {
+    const sp = d.sp != null ? Math.round(d.sp * 0.6) : 0;
+    if (d.st === 'menu') $('info').textContent = '選單中';
+    else if (d.st === 'countdown') $('info').textContent = '準備！按住油門等 GO';
+    else if (d.st === 'results') $('info').textContent = d.fin ? '完賽' : '比賽結束';
+    else if (d.st === 'paused') $('info').textContent = '暫停';
+    else $('info').textContent = '第 ' + d.r + '/' + d.n + ' 名 · 圈 ' + d.l + '/' + d.L + ' · ' + sp + ' km/h';
+  }
+  else if (d.t === 'vib') { try { navigator.vibrate && navigator.vibrate(Math.min(300, d.ms | 0)); } catch (e) {} }
+}
+let lastKey = '', lastSend = 0;
+setInterval(() => {
+  if (!connected || !conn || !conn.open) return;
+  const now = performance.now(), key = steer.toFixed(2) + gas + brake + drift;
+  if (key !== lastKey || now - lastSend > 100) { try { conn.send({ t: 'in', s: +steer.toFixed(3), g: gas, b: brake, d: drift }); } catch (e) {} lastKey = key; lastSend = now; }
+}, 16);
+
+$('go').onclick = () => {
+  room = $('room').value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+  if (room.length !== 4) { $('msg').textContent = '請輸入 4 碼房間代碼'; return; }
+  name = ($('nick').value || '').trim().slice(0, 8) || '手機';
+  try { localStorage.setItem('cargame.nick', $('nick').value.trim()); } catch (e) {}
+  $('join').style.display = 'none'; $('pad').style.display = 'block'; $('pad').classList.add('show');
+  try { if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {}); } catch (e) {}
+  try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(w => wake = w).catch(() => {}); } catch (e) {}
+  connect();
+};
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { try { if (navigator.wakeLock && !wake) navigator.wakeLock.request('screen').then(w => { wake = w; w.addEventListener('release', () => wake = null); }).catch(() => {}); } catch (e) {} if (peer && !connected) connect(); } });
+$('fs').onclick = () => { try { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); } catch (e) {} };
+if (!document.documentElement.requestFullscreen) $('fs').style.display = 'none';
+</script>
+</body>
+</html>

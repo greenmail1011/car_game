@@ -13,6 +13,10 @@ canvas#gl{display:none}
 .overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 30%,rgba(24,36,80,.92),rgba(5,8,20,.97));z-index:5;overflow:auto;padding:16px}
 .overlay.dim{background:rgba(5,8,20,.72)}
 .hidden{display:none!important}
+#netPanel{z-index:7;background:rgba(5,8,20,.97)}
+#netPanel .panel{gap:8px}
+#netBody{display:flex;flex-direction:column;align-items:center;gap:6px}
+#netBody>*{flex-shrink:0}
 .panel{width:min(1100px,100%);display:flex;flex-direction:column;gap:14px;margin:auto}
 h1{font-size:clamp(28px,5vw,54px);letter-spacing:2px;text-align:center;font-weight:900;background:linear-gradient(90deg,#ff4d5a,#ffd23f,#3ddc84,#3da5ff,#c07bff);-webkit-background-clip:text;background-clip:text;color:transparent;font-style:italic}
 .sub{text-align:center;color:#9fb0d8;font-size:14px}
@@ -59,11 +63,19 @@ td.rk{font-size:24px;font-weight:900;width:60px}
     <div class="row tracks" id="trackRow"><span class="lbl">賽道</span></div>
     <div class="row" id="lapRow"><span class="lbl">圈數</span></div>
     <div class="cards" id="cards"></div>
-    <div class="row"><button class="big" id="startBtn">開始比賽（Enter）</button></div>
+    <div class="row"><button class="big" id="startBtn">開始比賽（Enter）</button><button id="netBtn">📱 手機連線（掃 QR 加入）</button></div>
     <div class="tips">
       <b>玩法</b>：漂移（按住漂移鍵 + 轉向）集氣，放開就噴出<b>小渦輪</b>（藍 → 橘，越久越強） · 踩到黃色<b>加速墊</b>衝刺 · 緊跟在別人車尾吃<b>尾流</b> · 倒數「1」時剛好按下油門有<b>起跑加速</b>，太早按會熄火<br>
       <kbd>Esc</kbd>/<kbd>P</kbd> 暫停 · <kbd>M</kbd> 靜音 · <kbd>V</kbd> 切換 3D／2D · <kbd>F</kbd> 全螢幕 · 手把請先按任意鍵喚醒 · 鍵盤同時按太多鍵可能被硬體吃掉（鍵盤衝突），建議用電競/機械鍵盤
     </div>
+  </div>
+</div>
+
+<div id="netPanel" class="overlay dim hidden">
+  <div class="panel" style="max-width:520px;align-items:center;text-align:center">
+    <h1 style="font-size:32px">手機加入</h1>
+    <div id="netBody" style="width:100%"></div>
+    <div class="row"><button id="netClose">關閉</button></div>
   </div>
 </div>
 
@@ -91,6 +103,8 @@ td.rk{font-size:24px;font-weight:900;width:60px}
 <div id="toast"></div>
 
 <script src="three.min.js"></script>
+<script src="peerjs.min.js"></script>
+<script src="qrcode.js"></script>
 <script>
 'use strict';
 /* ===================== 常數 ===================== */
@@ -329,6 +343,11 @@ function rumble(k, strong, weak, ms) {
 const dz = v => { const a = Math.abs(v); if (a < 0.1) return 0; const r = (a - 0.1) / 0.9; return Math.sign(v) * Math.pow(r, 1.25); };
 function readInput(car) {
   const s = car.slot, inp = car.in;
+  if (car.phone) {
+    const ph = phoneBySlot(car.slotIdx);
+    if (!ph || performance.now() - ph.last > 1200) { inp.steer = 0; inp.gas = 0; inp.brake = 0; inp.drift = false; inp.analog = true; return; }
+    inp.steer = ph.in.steer; inp.gas = ph.in.gas; inp.brake = ph.in.brake; inp.drift = ph.in.drift; inp.analog = true; return;
+  }
   if (s.kind === 'key') {
     const m = KEYMAPS[s.map];
     inp.steer = (anyKey(m.right) ? 1 : 0) - (anyKey(m.left) ? 1 : 0);
@@ -351,7 +370,7 @@ const canvas = $('c'), ctx = canvas.getContext('2d');
 let tracks = [], track = null;
 let G = { state: 'menu', cars: [], particles: [], raceTime: 0, cd: 0, goMsg: 0, laps: 5, finishedAt: null, order: 0, endTimer: 0, paused: false };
 const settings = { track: 0, laps: 5, modes: ['human', 'human', 'human', 'human', 'human'] };
-try { const s = JSON.parse(localStorage.getItem('cargame.v1') || 'null'); if (s) { settings.track = clamp(s.track | 0, 0, TRACK_DEFS.length - 1); if ([3, 5, 8].includes(s.laps)) settings.laps = s.laps; if (Array.isArray(s.modes) && s.modes.length === 5) settings.modes = s.modes.map(m => m === 'off' ? 'off' : 'human'); } } catch (e) {}
+try { const s = JSON.parse(localStorage.getItem('cargame.v1') || 'null'); if (s) { settings.track = clamp(s.track | 0, 0, TRACK_DEFS.length - 1); if ([3, 5, 8].includes(s.laps)) settings.laps = s.laps; if (Array.isArray(s.modes) && s.modes.length === 5) settings.modes = s.modes.map(m => m === 'off' ? 'off' : m === 'phone' ? 'phone' : 'human'); } } catch (e) {}
 const saveSettings = () => { try { localStorage.setItem('cargame.v1', JSON.stringify(settings)); } catch (e) {} };
 
 function toast(msg, ms = 2200) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), ms); }
@@ -364,7 +383,7 @@ function makeCar(slotIdx, mode, gridSlot) {
   const x = T.cx[idx] + nx * off, y = T.cy[idx] + ny * off, ang = T.ha[idx];
   const slot = SLOTS[slotIdx];
   return {
-    slotIdx, slot, color: COLORS[slotIdx], name: mode === 'ai' ? 'CPU' + (slotIdx + 1) : slot.name, isAI: mode === 'ai',
+    slotIdx, slot, color: COLORS[slotIdx], name: mode === 'ai' ? 'CPU' + (slotIdx + 1) : slot.name, isAI: mode === 'ai', phone: mode === 'phone',
     x, y, px: x, py: y, ang, pa: ang, vx: 0, vy: 0, steer: 0, gasS: 0,
     in: { steer: 0, gas: 0, brake: 0, drift: false, analog: false },
     drifting: false, driftCharge: 0, boostT: 0, boostK: 0, boostBig: false, padCool: 0, draft: 0, stall: 0,
@@ -384,13 +403,14 @@ function startRace() {
   SLOTS.forEach((s, i) => {
     let m = settings.modes[i];
     if (m === 'off') return;
+    if (m === 'phone') { const ph = phoneBySlot(i); if (!ph) { note.push(s.name + ' 沒有手機連線，已略過'); return; } list.push({ i, m }); return; }
     if (s.kind === 'pad' && !padFor(s.pad)) { note.push(s.name + ' 手把未連線，已略過（按手把任意鍵後再開始）'); return; }
     list.push({ i, m });
   });
   if (!list.length) { toast('請至少開啟一位玩家'); return; }
   // 隨機發車順位
   for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
-  G.cars = list.map((e, gi) => makeCar(e.i, e.m, gi));
+  G.cars = list.map((e, gi) => { const c = makeCar(e.i, e.m, gi); if (c.phone) { const ph = phoneBySlot(e.i); c.nick = ph ? ph.name : ''; } return c; });
   G.particles = []; G.raceTime = 0; G.cd = 3.2; G.goMsg = 0; G.laps = settings.laps; G.firstFinish = null; G.order = 0; G.endTimer = 0; G.paused = false; G.beeped = 3;
   G.state = 'countdown';
   rebuildCars3D();
@@ -426,7 +446,7 @@ function carStep(car, dt) {
   if (!car.drifting) { if (wantDrift && speed0 > 150 && Math.abs(car.steer) > 0.25 && vf0 > 0) { car.drifting = true; car.driftCharge = 0; } }
   else if (!wantDrift || speed0 < 100) {
     car.drifting = false;
-    if (car.driftCharge > 1.25) { car.boostT = Math.max(car.boostT, 1.15); car.boostBig = true; Sfx.boost(); if (!car.isAI) rumble(car.slot.pad, 0.6, 0.8, 200); sparks(car.x, car.y, 14, 220, '#ff9a3c'); }
+    if (car.driftCharge > 1.25) { car.boostT = Math.max(car.boostT, 1.15); car.boostBig = true; Sfx.boost(); if (!car.isAI) rumbleCar(car, 0.6, 0.8, 200); sparks(car.x, car.y, 14, 220, '#ff9a3c'); }
     else if (car.driftCharge > 0.55) { car.boostT = Math.max(car.boostT, 0.6); car.boostBig = false; Sfx.boost(); sparks(car.x, car.y, 8, 160, '#6ec8ff'); }
     car.driftCharge = 0;
   }
@@ -434,7 +454,7 @@ function carStep(car, dt) {
 
   // 加速墊
   car.padCool -= dt;
-  if (car.padCool <= 0) for (const p of T.pads) { if ((car.x - p.x) * (car.x - p.x) + (car.y - p.y) * (car.y - p.y) < 34 * 34) { car.boostT = Math.max(car.boostT, 1.1); car.boostBig = true; car.padCool = 0.8; Sfx.pad(); if (!car.isAI) rumble(car.slot.pad, 0.5, 0.9, 160); sparks(car.x, car.y, 10, 200, '#ffe066'); break; } }
+  if (car.padCool <= 0) for (const p of T.pads) { if ((car.x - p.x) * (car.x - p.x) + (car.y - p.y) * (car.y - p.y) < 34 * 34) { car.boostT = Math.max(car.boostT, 1.1); car.boostBig = true; car.padCool = 0.8; Sfx.pad(); if (!car.isAI) rumbleCar(car, 0.5, 0.9, 160); sparks(car.x, car.y, 10, 200, '#ffe066'); break; } }
   if (car.boostT > 0) car.boostT -= dt;
   car.boostK += ((car.boostT > 0 ? 1 : 0) - car.boostK) * Math.min(1, 9 * dt);
 
@@ -488,7 +508,7 @@ function carStep(car, dt) {
     if (vn > 0) {
       car.vx -= (1 + 0.35) * vn * r.nx; car.vy -= (1 + 0.35) * vn * r.ny;
       car.vx *= 0.93; car.vy *= 0.93;
-      if (vn > 40 && car.hitCool <= 0) { car.hitCool = 0.15; sparks(car.x + r.nx * CAR_R, car.y + r.ny * CAR_R, 6, 140); if (!car.isAI) { Sfx.hit(vn); rumble(car.slot.pad, 0.8, 0.4, 120); } }
+      if (vn > 40 && car.hitCool <= 0) { car.hitCool = 0.15; sparks(car.x + r.nx * CAR_R, car.y + r.ny * CAR_R, 6, 140); if (!car.isAI) { Sfx.hit(vn); rumbleCar(car, 0.8, 0.4, 120); } }
     }
   }
   car.hitCool -= dt;
@@ -581,7 +601,7 @@ function carCollisions() {
       if (hit > 35) {
         sparks((a.x + b.x) / 2, (a.y + b.y) / 2, 6, 150, '#ffe9a8');
         if (!a.isAI || !b.isAI) Sfx.hit(hit);
-        if (!a.isAI) rumble(a.slot.pad, 0.6, 0.5, 100); if (!b.isAI) rumble(b.slot.pad, 0.6, 0.5, 100);
+        if (!a.isAI) rumbleCar(a, 0.6, 0.5, 100); if (!b.isAI) rumbleCar(b, 0.6, 0.5, 100);
       }
     }
   }
@@ -640,7 +660,7 @@ function endRace() {
   const sorted = G.cars.slice().sort(cmpRank);
   let html = '<table><tr><th>名次</th><th>玩家</th><th>完賽時間</th><th>最佳圈</th></tr>';
   sorted.forEach((c, i) => {
-    html += '<tr><td class="rk" style="color:' + (i === 0 ? '#ffd23f' : i === 1 ? '#d0d6e2' : i === 2 ? '#d99a5b' : '#9fb0d8') + '">' + (i + 1) + '</td><td><span class="dot" style="background:' + c.color + '"></span>' + c.name + (c.isAI ? '' : ' · ' + c.slot.dev) + '</td><td>' + (c.finished ? fmt(c.finishTime) : '未完賽') + '</td><td>' + fmt(c.bestLap) + '</td></tr>';
+    html += '<tr><td class="rk" style="color:' + (i === 0 ? '#ffd23f' : i === 1 ? '#d0d6e2' : i === 2 ? '#d99a5b' : '#9fb0d8') + '">' + (i + 1) + '</td><td><span class="dot" style="background:' + c.color + '"></span>' + esc(c.name) + (c.isAI ? '' : ' · ' + esc(c.phone ? '手機 ' + (c.nick || '') : c.slot.dev)) + '</td><td>' + (c.finished ? fmt(c.finishTime) : '未完賽') + '</td><td>' + fmt(c.bestLap) + '</td></tr>';
   });
   html += '</table>';
   $('resBody').innerHTML = html;
@@ -970,6 +990,113 @@ function overlay3D(alpha) {
   }
 }
 
+/* ===================== 手機連線（WebRTC / PeerJS）===================== */
+const Net = { peer: null, code: '', open: false, err: '', phones: new Map(), lastSt: 0, lastCheck: 0 };
+const PAGES_BASE = 'https://greenmail1011.github.io/car_game/';
+const qs = new URLSearchParams(location.search);
+const NET_Q = ['peerhost', 'peerport', 'peerpath', 'peersecure'].filter(k => qs.get(k)).map(k => k + '=' + encodeURIComponent(qs.get(k))).join('&');
+const peerOpts = qs.get('peerhost') ? { host: qs.get('peerhost'), port: +(qs.get('peerport') || 9000), path: qs.get('peerpath') || '/', secure: qs.get('peersecure') === '1' } : {};
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const genCode = () => { const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 4; i++) s += a[Math.floor(Math.random() * a.length)]; return s; };
+function phoneBySlot(i) { for (const p of Net.phones.values()) if (p.slot === i) return p; return null; }
+function controllerUrl() {
+  const base = location.protocol === 'file:' ? PAGES_BASE : location.href.replace(/[?#].*$/, '').replace(/[^/]*$/, '');
+  return base + 'controller.html?room=' + Net.code + (NET_Q ? '&' + NET_Q : '');
+}
+function netStart() {
+  $('netPanel').classList.remove('hidden');
+  if (Net.peer) { renderNet(); return; }
+  if (typeof Peer === 'undefined') { Net.err = '缺少 peerjs.min.js'; renderNet(); return; }
+  const make = () => {
+    const code = genCode(); let peer;
+    try { peer = new Peer('hcar-' + code, peerOpts); } catch (e) { Net.err = String(e); renderNet(); return; }
+    Net.peer = peer; Net.open = false; Net.err = '';
+    peer.on('open', () => { Net.code = code; Net.open = true; Net.err = ''; renderNet(); });
+    peer.on('error', e => {
+      if (e.type === 'unavailable-id') { try { peer.destroy(); } catch (x) {} make(); return; }
+      Net.err = e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error' ? '連不上配對伺服器（請檢查網路）' : '錯誤：' + e.type; renderNet();
+    });
+    peer.on('disconnected', () => { try { peer.reconnect(); } catch (e) {} });
+    peer.on('connection', onConn);
+    renderNet();
+  };
+  make();
+}
+function onConn(conn) {
+  if (Net.phones.size >= 8) { try { conn.on('open', () => { conn.send({ t: 'full' }); setTimeout(() => conn.close(), 300); }); } catch (e) {} return; }
+  const ph = { conn, name: '手機', slot: -1, joined: false, in: { steer: 0, gas: 0, brake: 0, drift: false, analog: true }, last: performance.now(), vibAt: 0 };
+  Net.phones.set(conn.peer, ph);
+  conn.on('data', d => {
+    if (!d || typeof d !== 'object') return; ph.last = performance.now();
+    if (d.t === 'in') { ph.in.steer = clamp(+d.s || 0, -1, 1); ph.in.gas = clamp(+d.g || 0, 0, 1); ph.in.brake = clamp(+d.b || 0, 0, 1); ph.in.drift = !!d.d; }
+    else if (d.t === 'join') { ph.name = String(d.name || '手機').replace(/[\u0000-\u001f<>]/g, '').slice(0, 8) || '手機'; ph.joined = true; tryAssignPhones(); renderNet(); lastMenuSig = ''; }
+  });
+  const gone = () => dropPhone(conn.peer);
+  conn.on('close', gone); conn.on('error', gone);
+  renderNet();
+}
+function dropPhone(id) {
+  const ph = Net.phones.get(id); if (!ph) return;
+  Net.phones.delete(id); try { ph.conn.close(); } catch (e) {}
+  if (ph.slot >= 0) toast(SLOTS[ph.slot].name + ' 手機已斷線', 2000);
+  lastMenuSig = ''; renderNet();
+}
+function slotFreeFor(i) {
+  if (phoneBySlot(i)) return 0; const m = settings.modes[i], s = SLOTS[i];
+  if (m === 'phone') return 3; if (m === 'off') return 2; if (m === 'human' && s.kind === 'pad' && !padFor(s.pad)) return 1; return 0;
+}
+function tryAssignPhones() {
+  if (G.state !== 'menu' && G.state !== 'results') return;
+  for (const ph of Net.phones.values()) {
+    if (!ph.joined || ph.slot >= 0) continue;
+    let best = -1, bs = 0; for (let i = 0; i < SLOTS.length; i++) { const f = slotFreeFor(i); if (f > bs) { bs = f; best = i; } }
+    if (best < 0) { try { ph.conn.send({ t: 'full' }); } catch (e) {} continue; }
+    ph.slot = best; settings.modes[best] = 'phone'; saveSettings();
+    try { ph.conn.send({ t: 'hello', slot: best, name: SLOTS[best].name, color: COLORS[best] }); } catch (e) {}
+    toast(ph.name + ' 加入為 ' + SLOTS[best].name, 2000); syncMenu();
+  }
+}
+function rumbleCar(car, strong, weak, ms) {
+  if (car.phone) { const ph = phoneBySlot(car.slotIdx), now = performance.now(); if (ph && now - ph.vibAt > 120) { ph.vibAt = now; try { ph.conn.send({ t: 'vib', ms }); } catch (e) {} } }
+  else if (car.slot.kind === 'pad') rumble(car.slot.pad, strong, weak, ms);
+}
+function netTick(now) {
+  if (!Net.phones.size) return;
+  if (now - Net.lastCheck > 1000) { Net.lastCheck = now; for (const [id, ph] of Net.phones) if (now - ph.last > 6000) dropPhone(id); tryAssignPhones(); }
+  if (now - Net.lastSt > 200) {
+    Net.lastSt = now;
+    for (const ph of Net.phones.values()) {
+      if (ph.slot < 0 || !ph.conn.open) continue;
+      const c = G.cars.find(c => c.slotIdx === ph.slot);
+      try { ph.conn.send({ t: 'st', st: G.state, r: c ? c.rank : 0, n: G.cars.length, l: c ? clamp(c.lap + 1, 1, G.laps) : 0, L: G.laps, sp: c ? Math.round(c.speed) : 0, fin: c ? c.finished : false }); } catch (e) {}
+    }
+  }
+}
+function renderNet() {
+  const b = $('netBody'); if (!b || $('netPanel').classList.contains('hidden')) return;
+  let h = '';
+  if (Net.err) h += '<div style="color:#ff8a8a;margin:10px">' + esc(Net.err) + '</div>';
+  else if (!Net.open) h += '<div style="color:#9fb0d8;margin:10px">連線配對伺服器中…</div>';
+  else {
+    const url = controllerUrl(); let svg = '';
+    try { const qr = qrcode(0, 'M'); qr.addData(url); qr.make(); svg = qr.createSvgTag({ cellSize: 6, margin: 3, scalable: true }); } catch (e) { svg = ''; }
+    svg = svg.replace('<svg ', '<svg style="width:100%;height:100%;display:block" ');
+    h += '<div style="background:#fff;padding:4px;border-radius:12px;width:min(270px,60vw);height:min(270px,60vw);margin:6px auto;flex-shrink:0">' + svg + '</div>';
+    h += '<div style="font-size:14px;color:#9fb0d8">用手機相機掃描，或開啟下方網址並輸入房間代碼</div>';
+    h += '<div style="font-size:56px;font-weight:900;letter-spacing:10px;color:#ffd23f;margin:4px 0">' + Net.code + '</div>';
+    h += '<div style="font-size:13px;word-break:break-all;color:#cfe">' + esc(url) + '</div>';
+    if (location.protocol === 'file:') h += '<div style="font-size:12px;color:#fcd34d;margin-top:6px">你目前是用本機檔案開啟；手機會連到網路上的 GitHub Pages 版本（需先在 repo 啟用 Pages）。</div>';
+    else if (/^(localhost|127\.|\[::1\])/.test(location.hostname)) h += '<div style="font-size:12px;color:#fcd34d;margin-top:6px">網址是 localhost，手機打不開；請改用電腦的區網 IP 或 GitHub Pages 網址開啟本頁。</div>';
+  }
+  h += '<div style="margin-top:10px;text-align:left;width:100%">';
+  if (!Net.phones.size) h += '<div style="color:#8fa0cc;text-align:center;font-size:14px">尚無手機加入</div>';
+  for (const ph of Net.phones.values()) {
+    const s = ph.slot >= 0 ? SLOTS[ph.slot].name : '等待空位'; const c = ph.slot >= 0 ? COLORS[ph.slot] : '#888';
+    h += '<div style="padding:6px 10px;border-bottom:1px solid #2d3f7c"><span class="dot" style="background:' + c + '"></span><b>' + esc(s) + '</b> · ' + esc(ph.name) + '</div>';
+  }
+  h += '</div>'; b.innerHTML = h;
+}
+
 /* ===================== 主迴圈 ===================== */
 let last = performance.now(), acc = 0;
 const padBtnPrev = {};
@@ -997,7 +1124,7 @@ function toMenu() { G.state = 'menu'; G.cars = []; if (R3.ok) while (R3.carGroup
 let lastMenuSig = '';
 function frame(now) {
   let dt = (now - last) / 1000; last = now; if (dt > 0.1) dt = 0.1;
-  assignPads(); padEdges();
+  assignPads(); padEdges(); netTick(now);
   if (G.state === 'menu') { refreshCards(); }
   if (G.state === 'countdown' || G.state === 'race' || G.state === 'results') {
     for (const c of G.cars) if (!c.isAI && !c.auto) readInput(c);
@@ -1013,7 +1140,8 @@ function frame(now) {
 }
 
 /* ===================== 選單 UI ===================== */
-const MODE_TXT = { human: '玩家', ai: '電腦', off: '關閉' };
+const MODE_TXT = { human: '本機裝置', phone: '手機', ai: '電腦', off: '關閉' };
+const PHONE_HINT = '手機掃 QR 加入<br>左半螢幕滑動轉向<br>右側 油門／煞車／漂移';
 function buildMenu() {
   const tr = $('trackRow');
   TRACK_DEFS.forEach((d, i) => {
@@ -1032,23 +1160,25 @@ function buildMenu() {
     const d = document.createElement('div'); d.className = 'card'; d.id = 'card' + i; d.style.setProperty('--c', COLORS[i]);
     d.innerHTML = '<h3>' + s.name + '</h3><div class="dev">' + s.dev + '</div><div class="st" id="st' + i + '"></div><div class="hint">' + s.hint + '</div><button id="mode' + i + '"></button>';
     cards.appendChild(d);
-    d.querySelector('button').onclick = e => { settings.modes[i] = settings.modes[i] === 'off' ? 'human' : 'off'; saveSettings(); syncMenu(); e.target.blur(); };
+    d.querySelector('button').onclick = e => { settings.modes[i] = { human: 'phone', phone: 'off', off: 'human' }[settings.modes[i]] || 'human'; if (settings.modes[i] === 'phone') tryAssignPhones(); saveSettings(); syncMenu(); e.target.blur(); };
   });
   syncMenu();
 }
 function syncMenu() {
   [...$('trackRow').querySelectorAll('button')].forEach(b => b.classList.toggle('sel', +b.dataset.i === settings.track));
   [...$('lapRow').querySelectorAll('button')].forEach(b => b.classList.toggle('sel', +b.dataset.n === settings.laps));
-  SLOTS.forEach((s, i) => { $('mode' + i).textContent = '狀態：' + MODE_TXT[settings.modes[i]] + '（點擊切換）'; $('card' + i).classList.toggle('off', settings.modes[i] === 'off'); });
+  SLOTS.forEach((s, i) => { $('mode' + i).textContent = '狀態：' + MODE_TXT[settings.modes[i]] + '（點擊切換）'; $('card' + i).classList.toggle('off', settings.modes[i] === 'off');
+    const ph = settings.modes[i] === 'phone'; $('card' + i).querySelector('.hint').innerHTML = ph ? PHONE_HINT : s.hint; $('card' + i).querySelector('.dev').textContent = ph ? '手機（觸控）' : s.dev; });
   lastMenuSig = ''; refreshCards();
 }
 function refreshCards() {
-  let sig = padMap.join(',') + '|' + settings.modes.join(',');
+  let sig = padMap.join(',') + '|' + settings.modes.join(',') + '|' + SLOTS.map((_, i) => { const p = phoneBySlot(i); return p ? p.name : ''; }).join(',');
   if (sig === lastMenuSig) return; lastMenuSig = sig;
   SLOTS.forEach((s, i) => {
     const el = $('st' + i), m = settings.modes[i];
     if (m === 'off') { el.className = 'st'; el.textContent = '未參賽'; return; }
     if (m === 'ai') { el.className = 'st ok'; el.textContent = '電腦駕駛'; return; }
+    if (m === 'phone') { const p = phoneBySlot(i); if (p) { el.className = 'st ok'; el.textContent = '手機已連線：' + p.name + ' ✓'; } else { el.className = 'st wait'; el.textContent = '等待手機加入…'; } return; }
     if (s.kind === 'pad') { const p = padFor(s.pad); if (p) { el.className = 'st ok'; el.textContent = '已連線 ✓'; el.title = p.id; } else { el.className = 'st wait'; el.textContent = '請按手把任意鍵喚醒…'; } }
     else { el.className = 'st ok'; el.textContent = '鍵盤就緒 ✓'; }
   });
@@ -1075,6 +1205,8 @@ window.addEventListener('gamepadconnected', e => { Sfx.init(); assignPads(); toa
 window.addEventListener('gamepaddisconnected', () => { assignPads(); toast('有手把已斷線', 1800); lastMenuSig = ''; });
 window.addEventListener('contextmenu', e => e.preventDefault());
 $('startBtn').onclick = () => startRace();
+$('netBtn').onclick = () => netStart();
+$('netClose').onclick = () => $('netPanel').classList.add('hidden');
 $('resumeBtn').onclick = () => resume();
 $('restartBtn').onclick = () => startRace();
 $('toMenuBtn').onclick = () => toMenu();
