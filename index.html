@@ -1065,25 +1065,28 @@ function netStart() {
 }
 function onConn(conn) {
   if (Net.phones.size >= MAXP) { try { const f = () => { conn.send({ t: 'full' }); setTimeout(() => conn.close(), 300); }; conn.open ? f() : conn.on('open', f); } catch (e) {} return; }
-  const ph = { conn, name: '手機', slot: -1, joined: false, in: { steer: 0, gas: 0, brake: 0, drift: false, analog: true }, last: performance.now(), vibAt: 0 };
+  const ph = { conn, name: '手機', slot: -1, role: 'player', joined: false, in: { steer: 0, gas: 0, brake: 0, drift: false, analog: true }, last: performance.now(), vibAt: 0 };
   Net.phones.set(conn.peer, ph);
   conn.on('data', d => {
     if (!d || typeof d !== 'object') return; ph.last = performance.now();
     if (d.t === 'cmd') {
-      if (ph !== ownerPhone() || (G.state !== 'menu' && G.state !== 'results')) return;
+      if (ph !== ownerPhone()) return;
+      if (d.c === 'menu') { if (G.state === 'race' || G.state === 'countdown' || G.state === 'paused') { resume(); toMenu(); } else if (G.state === 'results') toMenu(); return; }
+      if (G.state !== 'menu' && G.state !== 'results') return;
       if (d.c === 'track') { const i = clamp(d.v | 0, 0, TRACK_DEFS.length - 1); settings.track = i; track = tracks[i]; saveSettings(); syncMenu(); }
       else if (d.c === 'laps' && [3, 5, 8].includes(d.v)) { settings.laps = d.v; saveSettings(); syncMenu(); }
       else if (d.c === 'start') startRace();
       return;
     }
     if (d.t === 'in') { ph.in.steer = clamp(+d.s || 0, -1, 1); ph.in.gas = clamp(+d.g || 0, 0, 1); ph.in.brake = clamp(+d.b || 0, 0, 1); ph.in.drift = !!d.d; }
-    else if (d.t === 'join') { ph.name = String(d.name || '手機').replace(/[\u0000-\u001f<>]/g, '').slice(0, 8) || '手機'; { let nm = ph.name, k = 2; const used = new Set([...Net.phones.values()].filter(x => x !== ph).map(x => x.name)); while (used.has(nm)) nm = ph.name.slice(0, 7) + k++; ph.name = nm; } ph.joined = true; tryAssignPhones(); renderNet(); lastMenuSig = ''; }
+    else if (d.t === 'join') { ph.name = String(d.name || '手機').replace(/[\u0000-\u001f<>]/g, '').slice(0, 8) || '手機'; { let nm = ph.name, k = 2; const used = new Set([...Net.phones.values()].filter(x => x !== ph).map(x => x.name)); while (used.has(nm)) nm = ph.name.slice(0, 7) + k++; ph.name = nm; } ph.joined = true; ph.role = d.role === 'host' ? 'host' : 'player'; if (ph.role === 'host') { try { conn.send({ t: 'hello', slot: -1, name: '房主', color: '#ffd23f' }); } catch (e) {} } tryAssignPhones(); renderNet(); lastMenuSig = ''; }
   });
   const gone = () => dropPhone(conn.peer);
   conn.on('close', gone); conn.on('error', gone);
   renderNet();
 }
-function ownerPhone() { for (const p of Net.phones.values()) if (p.joined && p.slot >= 0) return p; return null; }
+function ownerPhone() { let first = null; for (const p of Net.phones.values()) { if (!p.joined) continue; if (p.role === 'host') return p; if (!first && p.slot >= 0) first = p; } return first; }
+const viewer = ph => (ph.slot >= 0 || ph.role === 'host') && ph.conn.open;
 function dropPhone(id) {
   const ph = Net.phones.get(id); if (!ph) return;
   Net.phones.delete(id); try { ph.conn.close(); } catch (e) {}
@@ -1097,7 +1100,7 @@ function slotFreeFor(i) {
 function tryAssignPhones() {
   if (G.state !== 'menu' && G.state !== 'results') return;
   for (const ph of Net.phones.values()) {
-    if (!ph.joined || ph.slot >= 0) continue;
+    if (!ph.joined || ph.slot >= 0 || ph.role === 'host') continue;
     let best = -1, bs = 0; for (let i = 0; i < SLOTS.length; i++) { const f = slotFreeFor(i); if (f > bs) { bs = f; best = i; } }
     if (best < 0) { try { ph.conn.send({ t: 'full' }); } catch (e) {} continue; }
     ph.slot = best; settings.modes[best] = 'phone'; if (best < LOCAL) saveSettings();
@@ -1116,9 +1119,9 @@ function netTick(now) {
   if (now - Net.lastSt > 200) {
     Net.lastSt = now;
     for (const ph of Net.phones.values()) {
-      if (ph.slot < 0 || !ph.conn.open) continue;
+      if (!viewer(ph)) continue;
       const c = G.cars.find(c => c.slotIdx === ph.slot);
-      try { ph.conn.send({ t: 'st', st: G.state, r: c ? c.rank : 0, n: G.cars.length, l: c ? clamp(c.lap + 1, 1, G.laps) : 0, L: G.laps, sp: c ? Math.round(c.speed) : 0, fin: c ? c.finished : false, own: ph === ownerPhone(), tr: settings.track, lp: settings.laps, tn: (G.state === 'menu' || G.state === 'results') ? TRACK_DEFS.map(d => d.name) : null }); } catch (e) {}
+      try { ph.conn.send({ t: 'st', st: G.state, r: c ? c.rank : 0, n: G.cars.length, l: c ? clamp(c.lap + 1, 1, G.laps) : 0, L: G.laps, sp: c ? Math.round(c.speed) : 0, fin: c ? c.finished : false, own: ph === ownerPhone(), host: ph.role === 'host', tr: settings.track, lp: settings.laps, tn: (G.state === 'menu' || G.state === 'results') ? TRACK_DEFS.map(d => d.name) : null }); } catch (e) {}
     }
   }
 }
@@ -1131,12 +1134,12 @@ function netView(now) {
   if (!track) return;
   if (_trkFor !== track) { _trkFor = track; _trkMsg = trackMsg(); for (const ph of Net.phones.values()) ph.trk = null; }
   const live = G.cars.length && (G.state === 'race' || G.state === 'countdown' || G.state === 'paused' || G.state === 'results');
-  for (const ph of Net.phones.values()) if (ph.slot >= 0 && ph.conn.open && ph.trk !== track) { ph.trk = track; try { ph.conn.send(_trkMsg); } catch (e) {} }
-  if (now - lastNm > 1000) { lastNm = now; const n = {}; for (const c of G.cars) n[c.slotIdx] = c.name; const m = { t: 'nm', n }; for (const ph of Net.phones.values()) if (ph.slot >= 0 && ph.conn.open) try { ph.conn.send(m); } catch (e) {} }
+  for (const ph of Net.phones.values()) if (viewer(ph) && ph.trk !== track) { ph.trk = track; try { ph.conn.send(_trkMsg); } catch (e) {} }
+  if (now - lastNm > 1000) { lastNm = now; const n = {}; for (const c of G.cars) n[c.slotIdx] = c.name; const m = { t: 'nm', n }; for (const ph of Net.phones.values()) if (viewer(ph)) try { ph.conn.send(m); } catch (e) {} }
   if (!live || now - lastW < 50) return; lastW = now;
   const a = []; for (const c of G.cars) a.push(c.slotIdx, Math.round(c.x), Math.round(c.y), Math.round(c.ang * 100), (c.boostT > 0 ? 1 : 0) | (c.drifting ? 2 : 0) | (c.boostBig && c.boostT > 0 ? 4 : 0));
-  const m = { t: 'w', a };
-  for (const ph of Net.phones.values()) if (ph.slot >= 0 && ph.conn.open) try { ph.conn.send(m); } catch (e) {}
+  const lc = G.cars.find(c => c.rank === 1), m = { t: 'w', a, ld: lc ? lc.slotIdx : -1 };
+  for (const ph of Net.phones.values()) if (viewer(ph)) try { ph.conn.send(m); } catch (e) {}
 }
 function phoneOnly() {
   for (let i = 0; i < LOCAL; i++) if (!phoneBySlot(i)) settings.modes[i] = 'off';
@@ -1171,7 +1174,7 @@ function renderNet() {
   if (Net.phones.size) h += '<div style="max-height:26vh;overflow:auto;width:100%;display:flex;flex-wrap:wrap;gap:6px;justify-content:center;padding:6px">';
   for (const ph of Net.phones.values()) {
     const c = ph.slot >= 0 ? COLORS[ph.slot] : '#888';
-    h += '<span style="padding:4px 10px;border-radius:999px;background:#1d2a55;font-size:13px"><span class="dot" style="background:' + c + ';width:10px;height:10px;margin-right:5px"></span>' + esc(ph.name) + (ph.slot < 0 ? '（等位）' : '') + '</span>';
+    h += '<span style="padding:4px 10px;border-radius:999px;background:#1d2a55;font-size:13px"><span class="dot" style="background:' + c + ';width:10px;height:10px;margin-right:5px"></span>' + esc(ph.name) + (ph.role === 'host' ? '👑房主' : ph.slot < 0 ? '（等位）' : '') + '</span>';
   }
   if (Net.phones.size) h += '</div>';
   h += '<button onclick="phoneOnly()" style="font-size:15px;margin-top:6px">只用手機玩家（關閉本機空車位）</button>';

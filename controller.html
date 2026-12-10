@@ -19,6 +19,11 @@ html,body{margin:0;height:100%;overflow:hidden;background:#0b1020;color:#fff;fon
 #join input{font:inherit;font-size:20px;text-align:center;width:min(260px,80vw);padding:10px;border-radius:12px;border:2px solid #2d3f7c;background:#141d44;color:#fff;touch-action:auto;user-select:text;-webkit-user-select:text;text-transform:uppercase}
 #join input#nick{text-transform:none}
 button{font:inherit;color:#fff;border:0;border-radius:14px;padding:12px 28px;font-size:20px;font-weight:800;background:linear-gradient(180deg,#ff5a66,#d11f3b)}
+#join .rl{font-size:16px;padding:8px 14px;background:#1d2a55}
+#join .rl.sel{background:#3550c8;outline:2px solid #ffd23f}
+.spec .btn,.spec #steer{display:none}
+#vw,#own{position:absolute;top:6px;z-index:4;font-size:14px;padding:4px 10px;border-radius:8px;background:rgba(255,255,255,.15)}
+#vw{left:8px}#own{left:128px;display:none}
 #how{background:#1d2a55;font-size:15px;padding:8px 18px}
 #tut{position:fixed;inset:0;z-index:20;background:rgba(5,8,20,.97);display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:18px;overflow:auto;touch-action:auto}
 #tut h2{margin:0;font-size:22px}
@@ -59,6 +64,8 @@ button{font:inherit;color:#fff;border:0;border-radius:14px;padding:12px 28px;fon
   <div style="color:#9fb0d8">手機控制器</div>
   <input id="room" placeholder="房間代碼" maxlength="4" autocomplete="off" autocapitalize="characters">
   <input id="nick" placeholder="你的暱稱（可不填）" maxlength="8" autocomplete="off">
+  <div style="display:flex;gap:8px"><button id="roleP" class="rl sel">🎮 玩家</button><button id="roleH" class="rl">👑 房主（觀賽）</button></div>
+  <div id="roleNote" style="font-size:13px;color:#9fb0d8;max-width:300px;text-align:center">玩家：開車比賽；房主：不開車，可觀賽、選賽道、開始比賽</div>
   <button id="go">加入</button>
   <button id="how">📲 如何加到手機主畫面</button>
   <div id="msg"></div>
@@ -86,7 +93,7 @@ button{font:inherit;color:#fff;border:0;border-radius:14px;padding:12px 28px;fon
 <div id="pad">
   <canvas id="view3"></canvas><canvas id="view"></canvas>
   <div id="mn"><div class="t" id="mnTitle">選擇賽道</div><div class="row" id="mnTr"></div><div class="t">圈數</div><div class="row" id="mnLp"></div><button id="startBtn">🏁 開始比賽</button><div class="t" id="mnWait" style="display:none">等待第一位加入的玩家（房主）選賽道並開始…</div></div>
-  <div id="top"><span class="dot" id="dot"></span><span id="slotTxt">連線中…</span><span id="info"></span><button id="fs">全螢幕</button></div>
+  <div id="top"><span class="dot" id="dot"></span><span id="slotTxt">連線中…</span><span id="info"></span><button id="vw">🎥 追尾</button><button id="own">☰ 選單</button><button id="fs">全螢幕</button></div>
   <div id="steer"><div id="ring"></div><div id="knob"></div><div id="steerHint">◀ ▶</div></div>
   <div class="btn" id="brake">煞車</div>
   <div class="btn" id="drift">漂移</div>
@@ -102,7 +109,7 @@ const $ = id => document.getElementById(id);
 const q = new URLSearchParams(location.search);
 const peerOpts = q.get('peerhost') ? { host: q.get('peerhost'), port: +(q.get('peerport') || 9000), path: q.get('peerpath') || '/', secure: q.get('peersecure') === '1' } : {};
 let room = (q.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
-let LOCAL = false, name = '', peer = null, conn = null, connected = false, retryT = 0, wake = null;
+let role = 'player', LOCAL = false, name = '', peer = null, conn = null, connected = false, retryT = 0, wake = null;
 try { $('nick').value = localStorage.getItem('cargame.nick') || ''; } catch (e) {}
 $('room').value = room;
 if (room) $('msg').textContent = '輸入暱稱後按「加入」';
@@ -199,16 +206,19 @@ function init3D() {
   const W = { v: new THREE.Vector3() };
   return {
     build,
-    render(T, cm, cars, me, w, h) {
+    render(T, cm, cars, me, w, h, vm) {
       rd.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix();
-      for (const [id, o] of cars) { let m = meshes.get(id); if (!m) { m = carMesh((T.col && T.col[id]) || '#ccc'); meshes.set(id, m); carG.add(m); } m.position.set(o.x, 0, o.y); m.rotation.y = -o.a; m.scale.setScalar(id === me ? 1.25 : 1);
+      for (const [id, o] of cars) { let m = meshes.get(id); if (!m) { m = carMesh((T.col && T.col[id]) || '#ccc'); meshes.set(id, m); carG.add(m); } m.position.set(o.x, 0, o.y); m.rotation.y = -o.a; m.scale.setScalar(vm === 'far' ? 2.6 : id === me ? 1.25 : 1);
         const u = m.userData, tt = performance.now() / 1000; u.fl.visible = !!(o.b & 1); if (u.fl.visible) { const k = 0.8 + 0.4 * Math.sin(tt * 50); u.fl.scale.set(k * ((o.b & 4) ? 1.6 : 1), 1, 1); u.fl.material.color.setHex((o.b & 4) ? 0x4fc3ff : 0xffa21f); }
         for (const q of u.sp) { q.visible = !!(o.b & 2); if (q.visible) { q.scale.setScalar(0.7 + 0.6 * Math.abs(Math.sin(tt * 40 + q.position.z))); } } }
       for (const [id, m] of meshes) if (!cars.has(id)) { carG.remove(m); meshes.delete(id); }
       const meO = cars.get(me), boosting = meO && (meO.b & 1); V.fov = (V.fov || 62) + ((boosting ? 76 : 62) - (V.fov || 62)) * 0.08; cam.fov = V.fov; cam.updateProjectionMatrix();
       padTex.offset.x = -((performance.now() / 1000) * 0.9 % 1);
       const ca = Math.cos(cm.a), sa = Math.sin(cm.a);
-      cam.position.set(cm.x - ca * 120, 62, cm.y - sa * 120); cam.lookAt(cm.x + ca * 70, 8, cm.y + sa * 70);
+      scene.fog.far = vm === 'far' ? 8000 : 1500; cam.up.set(0, 1, 0);
+      if (vm === 'far') { cam.position.set(800, 880, 451); cam.up.set(0, 0, -1); cam.lookAt(800, 0, 450); }
+      else if (vm === 'top') { cam.position.set(cm.x - ca * 40, 330, cm.y - sa * 40); cam.up.set(ca, 0, sa); cam.lookAt(cm.x + ca * 30, 0, cm.y + sa * 30); }
+      else { cam.position.set(cm.x - ca * 120, 62, cm.y - sa * 120); cam.lookAt(cm.x + ca * 70, 8, cm.y + sa * 70); }
       rd.render(scene, cam);
     },
     project(x, z) { W.v.set(x, 26, z).project(cam); return W.v.z > 1 ? null : [(W.v.x + 1) / 2, (1 - W.v.y) / 2]; }
@@ -229,11 +239,13 @@ V.r3 = init3D(); if (V.r3) $('view').style.background = 'transparent'; else $('v
     if (!T) { g.fillStyle = '#9fb0d8'; g.font = '16px system-ui'; g.textAlign = 'center'; g.fillText('等待大螢幕…', W / 2, H / 2); return; }
     const k = 1 - Math.exp(-dt * 16);
     for (const o of V.cars.values()) { o.x += (o.tx - o.x) * k; o.y += (o.ty - o.y) * k; o.a = lerpA(o.a, o.ta, k); if (Math.hypot(o.tx - o.x, o.ty - o.y) > 300) { o.x = o.tx; o.y = o.ty; } }
-    const me = V.cars.get(V.me);
+    let me = V.cars.get(V.me); const vm = V.vm || 'chase';
+    if (vm === 'lead') me = V.cars.get(V.lead) || me; else if (vm === 'pick') me = V.cars.get([...V.cars.keys()].sort((a, b) => a - b)[V.pi || 0]) || me;
+    if (!me && V.cars.size) me = V.cars.values().next().value;
     if (me) { if (!cam.ok) { cam.x = me.x; cam.y = me.y; cam.a = me.a; cam.ok = true; } const kc = 1 - Math.exp(-dt * 6); cam.x += (me.x - cam.x) * k; cam.y += (me.y - cam.y) * k; cam.a = lerpA(cam.a, me.a, kc); }
     else if (!cam.ok) { cam.x = T.c[0]; cam.y = T.c[1]; cam.a = -Math.PI / 2; cam.ok = true; }
     if (V.r3) {
-      g.clearRect(0, 0, W, H); V.r3.render(T, cam, V.cars, V.me, cv.clientWidth, cv.clientHeight);
+      g.clearRect(0, 0, W, H); V.r3.render(T, cam, V.cars, V.me, cv.clientWidth, cv.clientHeight, vm);
       g.font = 'bold 12px system-ui'; g.textAlign = 'center';
       for (const [id, o] of V.cars) { if (id === V.me || !V.names[id]) continue; const q = V.r3.project(o.x, o.y); if (!q) continue; const X = q[0] * W, Y = q[1] * H; if (X < -40 || X > W + 40 || Y < 0 || Y > H) continue; const w2 = g.measureText(V.names[id]).width + 8; g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(X - w2 / 2, Y - 14, w2, 16); g.fillStyle = '#fff'; g.fillText(V.names[id], X, Y - 2); }
       return;
@@ -273,7 +285,7 @@ function connectLocal() {
   let ws; try { ws = new WebSocket('ws://' + location.host + '/ws?role=phone'); } catch (e) { retryT = setTimeout(connect, 1500); return; }
   const c = { open: false, send(d) { if (ws.readyState === 1) ws.send(JSON.stringify(d)); }, close() { try { ws.close(); } catch (e) {} } };
   conn = c;
-  ws.onopen = () => { c.open = true; connected = true; setStatus('已連上，等待分配…', true); c.send({ t: 'join', name }); };
+  ws.onopen = () => { c.open = true; connected = true; setStatus('已連上，等待分配…', true); c.send({ t: 'join', name, role }); };
   ws.onmessage = ev => { let m; try { m = JSON.parse(ev.data); } catch (e) { return; } onMsg(m); };
   const lost = () => { if (conn !== c) return; c.open = false; if (connected) setStatus('連線中斷，重連中…', false); else setStatus('找不到大螢幕（請確認電腦已開 server 並開啟遊戲）', false); connected = false; clearTimeout(retryT); retryT = setTimeout(connect, 1500); };
   ws.onclose = lost; ws.onerror = () => {};
@@ -295,7 +307,7 @@ function connect() {
 function openConn() {
   if (conn) { try { conn.close(); } catch (e) {} }
   conn = peer.connect('hcar-' + room, { reliable: false, serialization: 'json' });
-  conn.on('open', () => { connected = true; setStatus('已連上，等待分配…', true); conn.send({ t: 'join', name }); });
+  conn.on('open', () => { connected = true; setStatus('已連上，等待分配…', true); conn.send({ t: 'join', name, role }); });
   conn.on('data', onMsg);
   const lost = () => { if (conn && connected) { connected = false; setStatus('連線中斷，重連中…', false); clearTimeout(retryT); retryT = setTimeout(connect, 1200); } };
   conn.on('close', lost); conn.on('error', lost);
@@ -305,9 +317,11 @@ function onMsg(d) {
   if (d.t === 'trk') { V.trk = d; V.cars.clear(); }
   else if (d.t === 'w') { const seen = new Set(); for (let i = 0; i + 4 < d.a.length; i += 5) { const k = d.a[i], x = d.a[i + 1], y = d.a[i + 2], g = d.a[i + 3] / 100; seen.add(k); let o = V.cars.get(k); if (!o) { o = { x, y, a: g }; V.cars.set(k, o); } o.tx = x; o.ty = y; o.ta = g; o.b = d.a[i + 4]; } for (const k of [...V.cars.keys()]) if (!seen.has(k)) V.cars.delete(k); }
   else if (d.t === 'nm') V.names = d.n;
-  else if (d.t === 'hello') { V.me = d.slot; document.documentElement.style.setProperty('--c', d.color); setStatus('你是 ' + d.name, true); $('slotTxt').style.color = d.color; }
+  if (d.t === 'w') V.lead = d.ld;
+  else if (d.t === 'hello') { V.me = d.slot; $('pad').classList.toggle('spec', d.slot < 0); setView(0); document.documentElement.style.setProperty('--c', d.color); setStatus('你是 ' + d.name, true); $('slotTxt').style.color = d.color; }
   else if (d.t === 'full') { setStatus('房間已滿或比賽進行中，等待空位…', true); $('slotTxt').style.color = '#fff'; }
   else if (d.t === 'st') {
+    $('own').style.display = d.own ? 'block' : 'none'; V.nCars = d.n;
     const mn = $('mn'), showM = d.st === 'menu' || d.st === 'results';
     mn.style.display = showM ? 'flex' : 'none';
     if (showM && d.tn) {
@@ -323,10 +337,16 @@ function onMsg(d) {
     else if (d.st === 'countdown') $('info').textContent = '準備！按住油門等 GO';
     else if (d.st === 'results') $('info').textContent = d.fin ? '完賽' : '比賽結束';
     else if (d.st === 'paused') $('info').textContent = '暫停';
+    else if (V.me < 0) $('info').textContent = '觀賽中 · ' + d.n + ' 台車';
     else $('info').textContent = '第 ' + d.r + '/' + d.n + ' 名 · 圈 ' + d.l + '/' + d.L + ' · ' + sp + ' km/h';
   }
   else if (d.t === 'vib') { try { navigator.vibrate && navigator.vibrate(Math.min(300, d.ms | 0)); } catch (e) {} }
 }
+const MODES = () => V.me >= 0 ? ['chase', 'top', 'far', 'lead'] : ['lead', 'far', 'pick'];
+const MODE_TXT = { chase: '追尾', top: '俯視', far: '全場', lead: '領先者', pick: '指定玩家' };
+function setView(i) { V.mi = i; const l = MODES(); V.vm = l[i % l.length]; V.pi = 0; $('vw').textContent = '🎥 ' + MODE_TXT[V.vm]; }
+$('vw').onclick = () => { const l = MODES(); if (V.vm === 'pick' && V.pi < V.cars.size - 1) { V.pi++; $('vw').textContent = '🎥 ' + (V.names[[...V.cars.keys()].sort((a, b) => a - b)[V.pi]] || '玩家'); return; } setView(((V.mi || 0) + 1) % l.length); };
+$('own').onclick = () => { if (confirm('結束目前比賽，回到選單？')) send({ t: 'cmd', c: 'menu' }); };
 function send(o) { try { if (conn && conn.open) conn.send(o); } catch (e) {} }
 $('startBtn').onclick = () => send({ t: 'cmd', c: 'start' });
 let lastKey = '', lastSend = 0;
@@ -344,6 +364,8 @@ $('tabI').onclick = () => tutTab(true); $('tabA').onclick = () => tutTab(false);
 $('tutClose').onclick = () => $('tut').style.display = 'none';
 if (standalone) $('how').style.display = 'none';
 try { if (!room) { const r = localStorage.getItem('cargame.room'); if (r) $('room').value = r; } } catch (e) {}
+$('roleP').onclick = () => { role = 'player'; $('roleP').classList.add('sel'); $('roleH').classList.remove('sel'); };
+$('roleH').onclick = () => { role = 'host'; $('roleH').classList.add('sel'); $('roleP').classList.remove('sel'); };
 $('go').onclick = () => {
   room = $('room').value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
   if (!LOCAL && room.length !== 4) { $('msg').textContent = '請輸入 4 碼房間代碼'; return; }
