@@ -138,7 +138,16 @@ function init3D() {
   if (typeof THREE === 'undefined') return null;
   let rd; try { rd = new THREE.WebGLRenderer({ canvas: $('view3'), antialias: false, powerPreference: 'high-performance' }); } catch (e) { return null; }
   rd.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-  const scene = new THREE.Scene(); scene.background = new THREE.Color(0x7db4ee); scene.fog = new THREE.Fog(0x7db4ee, 500, 1500);
+  const scene = new THREE.Scene(); scene.fog = new THREE.Fog(0xbfdcf5, 450, 1500);
+  { const c = document.createElement('canvas'); c.width = 4; c.height = 256; const x = c.getContext('2d'), gr = x.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, '#2f6fd6'); gr.addColorStop(0.55, '#8cc4f4'); gr.addColorStop(0.62, '#dff0ff'); gr.addColorStop(1, '#bfdcf5'); x.fillStyle = gr; x.fillRect(0, 0, 4, 256); scene.background = new THREE.CanvasTexture(c); }
+  // 加速墊貼圖：往前的箭頭，會往前流動
+  const padTex = (() => { const c = document.createElement('canvas'); c.width = 256; c.height = 256; const x = c.getContext('2d');
+    x.fillStyle = '#0b2a5c'; x.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 2; i++) { const o = i * 128; const gr = x.createLinearGradient(0, 0, 256, 0); gr.addColorStop(0, '#ffe45c'); gr.addColorStop(1, '#ff9a1f'); x.fillStyle = gr; x.beginPath(); x.moveTo(o + 8, 24); x.lineTo(o + 70, 24); x.lineTo(o + 122, 128); x.lineTo(o + 70, 232); x.lineTo(o + 8, 232); x.lineTo(o + 60, 128); x.closePath(); x.fill(); }
+    x.strokeStyle = '#fff'; x.lineWidth = 10; x.strokeRect(5, 5, 246, 246);
+    const t = new THREE.CanvasTexture(c); t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.RepeatWrapping; t.repeat.set(1, 1); return t; })();
+  const padMat = new THREE.MeshBasicMaterial({ map: padTex, transparent: true, opacity: 0.96 });
+  const glowMat = new THREE.MeshBasicMaterial({ color: 0xffc83a, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false });
   const cam = new THREE.PerspectiveCamera(62, 2, 5, 3000);
   scene.add(new THREE.HemisphereLight(0xffffff, 0x4a7a4a, 0.85)); const dl = new THREE.DirectionalLight(0xffffff, 0.6); dl.position.set(0.4, 1, 0.3); scene.add(dl);
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000), new THREE.MeshLambertMaterial({ color: 0x2f7d46 })); ground.rotation.x = -Math.PI / 2; ground.position.set(800, 0, 450); scene.add(ground);
@@ -149,6 +158,8 @@ function init3D() {
     const g = new THREE.Group(), c = new THREE.Color(color).getHex();
     bx(34, 6, 17, c, 0, 6, 0, g); bx(14, 3, 14, c, 10, 9.5, 0, g); bx(12, 5, 12, 0x18202e, -4, 11.5, 0, g); bx(8, 1.2, 10, c, -4, 14.5, 0, g); bx(3, 1.2, 19, c, -16, 13, 0, g);
     for (const sx of [-10, 11]) for (const sz of [-9, 9]) bx(8, 7, 4, 0x151515, sx, 4, sz, g);
+    const fl = new THREE.Mesh(new THREE.ConeGeometry(5, 26, 8).rotateZ(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffa21f, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false })); fl.position.set(-30, 7, 0); fl.visible = false; g.add(fl); g.userData.fl = fl;
+    const sp = []; for (const sz of [-9, 9]) { const m = new THREE.Mesh(new THREE.SphereGeometry(3, 6, 6), new THREE.MeshBasicMaterial({ color: 0xfff0a0, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false })); m.position.set(-17, 3, sz); m.visible = false; g.add(m); sp.push(m); } g.userData.sp = sp;
     return g;
   }
   function ribbon(pts, n, w0, w1, y, color) {
@@ -159,16 +170,26 @@ function init3D() {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
     return new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide }));
   }
+  function curb(pts, side, h) {
+    const N = pts.length / 2, pos = [], col = [], idx = [];
+    for (let i = 0; i < N; i++) { const a = (i - 1 + N) % N, b = (i + 1) % N, dx = pts[b * 2] - pts[a * 2], dy = pts[b * 2 + 1] - pts[a * 2 + 1], l = Math.hypot(dx, dy) || 1, nx = -dy / l * side, ny = dx / l * side;
+      pos.push(pts[i * 2] + nx * (h - 1), 0.7, pts[i * 2 + 1] + ny * (h - 1), pts[i * 2] + nx * (h + 11), 0.7, pts[i * 2 + 1] + ny * (h + 11));
+      const r = (Math.floor(i / 2) % 2) ? [0.9, 0.12, 0.15] : [0.97, 0.97, 0.97]; col.push(...r, ...r); }
+    for (let i = 0; i < N; i++) { const j = (i + 1) % N, a = i * 2, b = i * 2 + 1, c = j * 2, d = j * 2 + 1; idx.push(a, c, b, b, c, d); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
+    return new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  }
   function build(T) {
     while (trackG.children.length) trackG.remove(trackG.children[0]);
     const c = T.c, M = c.length / 2, pts = [];
     for (let i = 0; i < M; i++) { const p0 = [c[((i - 1 + M) % M) * 2], c[((i - 1 + M) % M) * 2 + 1]], p1 = [c[i * 2], c[i * 2 + 1]], p2 = [c[((i + 1) % M) * 2], c[((i + 1) % M) * 2 + 1]], p3 = [c[((i + 2) % M) * 2], c[((i + 2) % M) * 2 + 1]];
       for (let k = 0; k < 4; k++) { const t = k / 4, t2 = t * t, t3 = t2 * t; pts.push(0.5 * ((2 * p1[0]) + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3), 0.5 * ((2 * p1[1]) + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3)); } }
-    const h = T.half; trackG.add(ribbon(pts, 0, -h - 14, h + 14, 0.3, 0xe9edf5)); trackG.add(ribbon(pts, 0, -h, h, 0.6, 0x3b4152));
+    const h = T.half; trackG.add(ribbon(pts, 0, -h - 14, h + 14, 0.3, 0x2a2f3c)); trackG.add(curb(pts, 1, h)); trackG.add(curb(pts, -1, h)); trackG.add(ribbon(pts, 0, -h, h, 0.6, 0x3b4152));
     const N = pts.length / 2; // 中線虛線
     for (let i = 0; i < N; i += 4) { const j = Math.min(N - 1, i + 1), a = [pts[i * 2], pts[i * 2 + 1]], b = [pts[j * 2], pts[j * 2 + 1]]; const m = bx(Math.hypot(b[0] - a[0], b[1] - a[1]) + 6, 0.2, 3, 0xcfd6e6, (a[0] + b[0]) / 2, 0.8, (a[1] + b[1]) / 2, trackG); m.rotation.y = -Math.atan2(b[1] - a[1], b[0] - a[0]); }
     const dx = pts[2] - pts[0], dy = pts[3] - pts[1]; const sl = bx(14, 0.3, h * 2, 0xffffff, pts[0], 0.9, pts[1], trackG); sl.rotation.y = -Math.atan2(dy, dx);
-    for (const q of T.pads) { const m = bx(40, 0.3, 40, 0xffd23f, q[0], 0.9, q[1], trackG); m.rotation.y = -q[2]; }
+    for (const q of T.pads) { const pl = new THREE.Mesh(new THREE.PlaneGeometry(84, h * 1.15).rotateX(-Math.PI / 2), padMat); pl.position.set(q[0], 1.0, q[1]); pl.rotation.y = -q[2]; trackG.add(pl);
+      const gl = new THREE.Mesh(new THREE.PlaneGeometry(110, h * 1.5).rotateX(-Math.PI / 2), glowMat); gl.position.set(q[0], 1.4, q[1]); gl.rotation.y = -q[2]; trackG.add(gl); }
     // 路邊小樹
     const tm = new THREE.MeshLambertMaterial({ color: 0x1f6a34 }), tk = new THREE.MeshLambertMaterial({ color: 0x5a3b22 });
     for (let i = 0; i < N; i += 14) { const a = (i - 1 + N) % N, b = (i + 1) % N, dx2 = pts[b * 2] - pts[a * 2], dy2 = pts[b * 2 + 1] - pts[a * 2 + 1], l = Math.hypot(dx2, dy2) || 1, nx = -dy2 / l, ny = dx2 / l, sd = (i / 14 % 2 ? 1 : -1) * (h + 60 + (i * 37 % 50));
@@ -180,8 +201,12 @@ function init3D() {
     build,
     render(T, cm, cars, me, w, h) {
       rd.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix();
-      for (const [id, o] of cars) { let m = meshes.get(id); if (!m) { m = carMesh((T.col && T.col[id]) || '#ccc'); meshes.set(id, m); carG.add(m); } m.position.set(o.x, 0, o.y); m.rotation.y = -o.a; m.scale.setScalar(id === me ? 1.25 : 1); }
+      for (const [id, o] of cars) { let m = meshes.get(id); if (!m) { m = carMesh((T.col && T.col[id]) || '#ccc'); meshes.set(id, m); carG.add(m); } m.position.set(o.x, 0, o.y); m.rotation.y = -o.a; m.scale.setScalar(id === me ? 1.25 : 1);
+        const u = m.userData, tt = performance.now() / 1000; u.fl.visible = !!(o.b & 1); if (u.fl.visible) { const k = 0.8 + 0.4 * Math.sin(tt * 50); u.fl.scale.set(k * ((o.b & 4) ? 1.6 : 1), 1, 1); u.fl.material.color.setHex((o.b & 4) ? 0x4fc3ff : 0xffa21f); }
+        for (const q of u.sp) { q.visible = !!(o.b & 2); if (q.visible) { q.scale.setScalar(0.7 + 0.6 * Math.abs(Math.sin(tt * 40 + q.position.z))); } } }
       for (const [id, m] of meshes) if (!cars.has(id)) { carG.remove(m); meshes.delete(id); }
+      const meO = cars.get(me), boosting = meO && (meO.b & 1); V.fov = (V.fov || 62) + ((boosting ? 76 : 62) - (V.fov || 62)) * 0.08; cam.fov = V.fov; cam.updateProjectionMatrix();
+      padTex.offset.x = -((performance.now() / 1000) * 0.9 % 1);
       const ca = Math.cos(cm.a), sa = Math.sin(cm.a);
       cam.position.set(cm.x - ca * 120, 62, cm.y - sa * 120); cam.lookAt(cm.x + ca * 70, 8, cm.y + sa * 70);
       rd.render(scene, cam);

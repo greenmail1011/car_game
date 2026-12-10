@@ -1134,7 +1134,7 @@ function netView(now) {
   for (const ph of Net.phones.values()) if (ph.slot >= 0 && ph.conn.open && ph.trk !== track) { ph.trk = track; try { ph.conn.send(_trkMsg); } catch (e) {} }
   if (now - lastNm > 1000) { lastNm = now; const n = {}; for (const c of G.cars) n[c.slotIdx] = c.name; const m = { t: 'nm', n }; for (const ph of Net.phones.values()) if (ph.slot >= 0 && ph.conn.open) try { ph.conn.send(m); } catch (e) {} }
   if (!live || now - lastW < 50) return; lastW = now;
-  const a = []; for (const c of G.cars) a.push(c.slotIdx, Math.round(c.x), Math.round(c.y), Math.round(c.ang * 100), c.boostT > 0 ? 1 : 0);
+  const a = []; for (const c of G.cars) a.push(c.slotIdx, Math.round(c.x), Math.round(c.y), Math.round(c.ang * 100), (c.boostT > 0 ? 1 : 0) | (c.drifting ? 2 : 0) | (c.boostBig && c.boostT > 0 ? 4 : 0));
   const m = { t: 'w', a };
   for (const ph of Net.phones.values()) if (ph.slot >= 0 && ph.conn.open) try { ph.conn.send(m); } catch (e) {}
 }
